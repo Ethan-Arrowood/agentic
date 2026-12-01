@@ -87,9 +87,11 @@ export const SLOT_OWNERLESS_GRACE = 60; // seconds
 export const MOVE = "image-move"; // slot owner and PR while a slot moves to the new image
 
 // The environment for every command the bank runs: the gh shim in bin/ comes
-// first on PATH, so their gh calls are serial too.
+// first on PATH, so their gh calls are serial too. Slots always build with
+// QUIC (devc.sh's QUIC=1): switching it per PR reconfigures and rebuilds.
 export const ENV: NodeJS.ProcessEnv = {
   ...process.env,
+  QUIC: process.env.QUIC ?? "1",
   NODE_REVIEW_BANK: BANK,
   PATH: [path.join(SCRIPTS, "bin"), process.env.PATH].filter(Boolean).join(":"),
 };

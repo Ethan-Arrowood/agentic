@@ -18,6 +18,8 @@ d = Path(os.environ["FAKE_DEVC_DIR"])
 cwd, cmd = os.path.realpath(os.getcwd()), (sys.argv[1:] or [""])[0]
 with open(d / "calls.log", "a") as log:
     log.write(json.dumps([cwd, cmd]) + "\n")
+with open(d / "quic.log", "a") as log:
+    log.write(f"{cmd} QUIC={os.environ.get('QUIC', '')}\n")
 state_path = d / "state.json"
 if not state_path.exists():
     sys.exit(1)

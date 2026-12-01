@@ -1143,6 +1143,8 @@ describe("bank", { concurrency: 1 }, () => {
     assert.deepEqual([...b.devcCalls("down"), ...b.devcCalls("build")], [["slot2", "down"], ["slot2", "build"]]);
     assert.equal(JSON.parse(readText(path.join(b.bank, "cache", "image-moves.json")))["2"].rc, 0);
     assert.ok(exists(path.join(b.bank, "locks", "slot-1", "owner.json")));
+    // Slots always build with QUIC, so a QUIC PR never forces a reconfigure.
+    assertIn("build QUIC=1", readText(path.join(b.fake, "quic.log")));
   });
 
   test("a busy dirty or branched slot is not moved", () => {

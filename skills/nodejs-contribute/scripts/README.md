@@ -15,5 +15,5 @@ agent installed the skill. Config via env: `REPO` (default `nodejs/node`), `ME` 
 `nodejs/devcontainer:nightly` image (`devc.sh pull`), `ccache` for the local fallback only, and the node
 repo checked out with `upstream` = `nodejs/node`. Read-only w.r.t. GitHub — none post.
 
-The `nodejs-review-queue` skill also uses `ci-status.sh`/`devc.sh`/`repro.sh`
+The `nodejs-review-bank` skill also uses `ci-status.sh`/`devc.sh`/`repro.sh`
 from here (it refers to this skill by name rather than duplicating them).

@@ -19,7 +19,7 @@ allowed-tools:
 
 Operational handbook for making changes to a local `nodejs/node` clone. This **distills** `BUILDING.md` and `doc/contributing/*` and captures the hard-won gotchas — always defer to those docs when they disagree; they're authoritative and they drift.
 
-For **reviewing/triaging other people's** PRs (read-only), use the `nodejs-review-queue` skill instead. This skill is for **your own** changes (or a takeover you're finishing).
+For **reviewing/triaging other people's** PRs (read-only), use the `nodejs-review-bank` skill instead. This skill is for **your own** changes (or a takeover you're finishing).
 
 ## Repo baseline (always true for this clone)
 
@@ -234,7 +234,7 @@ Experimental doesn't mean main-only. On 2026-11-17, 76 of the last 80 closed `qu
 
 ## Bundled tools (`scripts/`)
 
-Paths are relative to this skill's directory. The `nodejs-review-queue` skill uses these too.
+Paths are relative to this skill's directory. The `nodejs-review-bank` skill uses these too.
 
 - `lib.sh` — shared config (`REPO`/`ME`/`MY_TEAMS`) + `gh_retry` (GitHub secondary-rate-limit backoff).
 - `devc.sh <up|build|run|sh|status|pull|down|image|prune>`: the default build and test environment: the nightly devcontainer, one container per checkout (run from the checkout; background `build`). Env toggles: `QUIC=1` (off by default), `DTLS=1`, `JOBS=N`, `RECONFIGURE=1`, `DEVC_ENGINE`, `DEVC_IMAGE`. See [Building in the devcontainer](#building-in-the-devcontainer-default-scriptsdevcsh).

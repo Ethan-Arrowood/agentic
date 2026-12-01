@@ -288,14 +288,14 @@ class BankTest {
       ...process.env, NODE_REVIEW_BANK: this.bank, FAKE_GH_DIR: this.fake,
       FAKE_DEVC_DIR: this.fake, DEVC_HUB_URL: pathToFileURL(this.hub).href,
       PATH: `${fakebin}:${process.env.PATH}`, ME: "me", GH_MIN_GAP: "0",
-      GH_RETRY_SLEEP: "0", SEARCH_SLEEP: "0", NC_SCRIPTS: this.nc,
+      GH_RETRY_SLEEP: "0", SEARCH_SLEEP: "0", SWEEP_SLEEP: "0", NC_SCRIPTS: this.nc,
       NODE_CLONE: path.join(this.tmp, "clone"), REFRESH_MINUTES: "100000",
       SESSION_CMD: path.join(fakebin, "claude"), FAKE_CLAUDE_DIR: this.fake, CLAUDE_CONFIG_DIR: path.join(this.tmp, "claude"),
       // Off by default here: most tests run several ticks in a row.
       TICK_BACKOFF_MAX_MINUTES: "0",
     };
     // NODE_TEST_CONTEXT is set by node --test, not by the user; keep it from the CLI.
-    for (const k of ["TERMINFO", "BANK_TARGET", "BANK_PROFILE", "BANK_SLOTS", "BANK_MACHINE", "MY_TEAMS", "BLOCKS", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
+    for (const k of ["TERMINFO", "BANK_TARGET", "BANK_PROFILE", "BANK_SLOTS", "BANK_MACHINE", "MY_TEAMS", "BLOCKS", "SWEEP_LABELS", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
       "SESSION_MODEL", "SESSION_TOOLS", "SESSION_MAX_TOKENS", "SESSION_TIMEOUT_MINUTES"]) delete this.env[k];
     this.rules([]);
   }
@@ -2360,5 +2360,72 @@ describe("profiles", { concurrency: 1 }, () => {
     const out = b.runBank(["next"]).stdout;
     assertIn("PREPARE 6", out);
     assertIn("next: nothing ready; prepare the PREPARE line above, then run next again", out);
+  });
+});
+
+describe("sweep", { concurrency: 1 }, () => {
+  let b: BankTest;
+  beforeEach(() => { b = new BankTest(); });
+  afterEach(() => { b.cleanup(); });
+
+  const listed = (n: number, { created = ago({ days: 900 }), login = "someone", draft = false, labels = ["net"] } = {}) =>
+    ({ number: n, createdAt: created, isDraft: draft, author: { login }, labels: labels.map((name) => ({ name })) });
+  const detail = (n: number, { assoc = "CONTRIBUTOR", commit = ago({ days: 800 }), head = A, comments = [] as Obj[],
+    mergeable = "MERGEABLE", ci = "SUCCESS" } = {}) =>
+    ({ number: n, title: `PR ${n}`, createdAt: ago({ days: 900 }), headRefOid: head, mergeable, authorAssociation: assoc,
+      author: { login: "someone" }, commits: { nodes: [{ commit: { committedDate: commit, statusCheckRollup: { state: ci } } }] },
+      comments: { nodes: comments } });
+  const rules = (list: Obj[], details: Obj[]) => b.rules([
+    { match: ["pr", "list", "--label", "net"], stdout: list },
+    { match: ["pr", "list"], stdout: [] },
+    { match: ["graphql", "authorAssociation", "statusCheckRollup"],
+      stdout: { data: { repository: Object.fromEntries(details.map((d) => [`p${d.number}`, d])) } } },
+  ]);
+
+  test("sweep splits quiet prs by author association and skips the rest", () => {
+    rules([listed(1), listed(2), listed(3), listed(4, { labels: ["net", "stalled"] }), listed(5, { draft: true }),
+      listed(6, { login: "me" }), listed(7)], [
+      detail(1, { mergeable: "CONFLICTING", ci: "FAILURE" }),
+      detail(2, { assoc: "MEMBER" }),
+      detail(3, { commit: ago({ days: 10 }) }),
+      // An old commit, but the author commented last month.
+      detail(7, { comments: [{ author: { login: "someone" }, createdAt: ago({ days: 30 }) }] }),
+    ]);
+    const out = b.runBank(["sweep"]).stdout;
+    assertIn("sweep: 5 open PRs labeled", out);
+    assertIn("1 already labeled stalled", out);
+    const [targets, parked] = out.split("🤝");
+    assert.match(targets, /pull\/1 .*⚔️ CONFLICTING ⚠️ CI/);
+    assertNotIn("pull/2 ", targets);
+    assertIn("pull/2 ", parked);
+    for (const n of [3, 4, 5, 6, 7]) assertNotIn(`pull/${n} `, out);
+    assertIn("active (author activity within 6 months, checked again in 30 days): 2", out);
+  });
+
+  test("a marked pr stays out until its author pushes", () => {
+    rules([listed(1)], [detail(1)]);
+    b.runBank(["sweep"]);
+    assertIn("#1: stalled", b.runBank(["sweep", "mark", "1", "stalled"]).stdout);
+    let out = b.runBank(["sweep"]).stdout;
+    assertNotIn("pull/1 ", out);
+    assertIn("handled before and not pushed since: 1", out);
+    rules([listed(1)], [detail(1, { head: B })]);
+    out = b.runBank(["sweep"]).stdout;
+    assert.match(out, /pull\/1 .*🔁 REVIVED \(was stalled\)/);
+  });
+
+  test("sweep batches the oldest prs first", () => {
+    rules([listed(1, { created: ago({ days: 500 }) }), listed(2, { created: ago({ days: 900 }) })], [detail(1), detail(2)]);
+    const out = b.runBank(["sweep", "--batch", "1"]).stdout;
+    assertIn("pull/2 ", out);
+    assertNotIn("pull/1 ", out);
+    assertIn("1 more after this", out);
+  });
+
+  test("sweep mark checks its arguments", () => {
+    assert.equal(b.runBank(["sweep", "mark", "1", "stalled"], { check: false }).returncode, 2);
+    rules([listed(1)], [detail(1)]);
+    b.runBank(["sweep"]);
+    assert.equal(b.runBank(["sweep", "mark", "1", "closed"], { check: false }).returncode, 2);
   });
 });

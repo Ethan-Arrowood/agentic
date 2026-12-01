@@ -4,8 +4,11 @@ Rules:
 - Code: git -C {{clone}} show|diff|log|merge-tree using {{ref}} and upstream/main. Compare rebased
   commits with git patch-id --stable, not git range-diff. Search a file with
   git show <ref>:<path> | grep, not git grep or git log -S. Both are slow on this clone.
-- In zsh, brace a variable before a colon ("${R}:lib/x.js", because "$R:lib" applies the :l modifier),
-  and quote words that start with = (zsh expands =cmd).
+- Shell commands run under allow rules that match the command's start, and anything else is refused,
+  not prompted. So run one plain command per call, optionally piped through text tools (grep, sed,
+  awk, head, tail, cut, sort, uniq, wc, jq): no cd, shell variables, loops, ";" chains, or python.
+  Write paths out in full, and read JSON with jq or the Read tool.
+- Quote words that start with = (zsh expands =cmd).
 - Slot: {{slot}}. Without a slot, never check out, build, or run node. With one, work only in its
   checkout, through {{nc}}/devc.sh and {{nc}}/repro.sh, following the nodejs-review-bank skill's
   run recipes (its "Slots" section).

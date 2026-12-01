@@ -106,7 +106,8 @@ function allowedTools(pr: string, slot: string | null): string[] {
   const d = path.join(DOSSIER, pr);
   const tools = ["Read", "Grep", "Glob", "Skill", `Edit(/${d}/**)`, `Write(/${d}/**)`,
     "Bash(git:*)", "Bash(grep:*)", "Bash(sed:*)", "Bash(awk:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)",
-    "Bash(cat:*)", "Bash(jq:*)", "Bash(sort:*)", "Bash(uniq:*)", "Bash(diff:*)", `Bash(${BANK_SCRIPT} show:*)`];
+    "Bash(cat:*)", "Bash(jq:*)", "Bash(sort:*)", "Bash(uniq:*)", "Bash(diff:*)", "Bash(cut:*)", "Bash(tr:*)",
+    "Bash(nl:*)", "Bash(ls:*)", "Bash(echo:*)", `Bash(${BANK_SCRIPT} show:*)`];
   if (slot) {
     tools.push(`Bash(${NC}/devc.sh:*)`, `Bash(${NC}/repro.sh:*)`, `Edit(/${slot}/**)`, `Write(/${slot}/**)`, "Bash(mkdir:*)");
   }

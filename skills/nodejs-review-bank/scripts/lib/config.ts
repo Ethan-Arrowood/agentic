@@ -51,9 +51,13 @@ export const DOSSIER = path.join(BANK, "dossier");
 export const CACHE = path.join(BANK, "cache");
 export const LOCKS = path.join(BANK, "locks");
 export const ARCHIVE = path.join(BANK, "archive");
+// The working directory of every review session. Resuming one needs the same
+// directory, so it is fixed, not a slot.
+export const SESSIONS = path.join(BANK, "sessions");
+export const BRIEFS = path.join(SCRIPTS, "briefs");
 
 export function ensureBankDirs(): void {
-  for (const d of [PRS, DOSSIER, CACHE, LOCKS, ARCHIVE]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [PRS, DOSSIER, CACHE, LOCKS, ARCHIVE, SESSIONS]) fs.mkdirSync(d, { recursive: true });
 }
 
 export const REPO = env("REPO", "nodejs/node");
@@ -85,6 +89,15 @@ export const DEVC_IMAGE = env("DEVC_IMAGE", "docker.io/nodejs/devcontainer:night
 export const IMAGE_CHECK_MINUTES = envInt("IMAGE_CHECK_MINUTES", "60");
 export const SLOT_OWNERLESS_GRACE = 60; // seconds
 export const MOVE = "image-move"; // slot owner and PR while a slot moves to the new image
+
+// Review sessions (lib/sessions.ts). SESSION_CMD is the Claude Code CLI.
+export const SESSION_CMD = env("SESSION_CMD", "claude");
+export const SESSION_MODEL = env("SESSION_MODEL", ""); // empty: the CLI's default
+export const SESSION_TIMEOUT_MINUTES = envNumber("SESSION_TIMEOUT_MINUTES", "60");
+// A re-review resumes the earlier session unless its context had grown past this.
+export const SESSION_MAX_TOKENS = envInt("SESSION_MAX_TOKENS", "200000");
+export const SESSION_TOOLS = env("SESSION_TOOLS", ""); // more allowed tools, comma-separated
+export const CLAUDE_HOME = cleanPath(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"));
 
 // The environment for every command the bank runs: the gh shim in bin/ comes
 // first on PATH, so their gh calls are serial too. Slots always build with

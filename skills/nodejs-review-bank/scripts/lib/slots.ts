@@ -79,7 +79,24 @@ export function slotCmd(args: string[]): void {
   if (!args.length || args[0] === "status") return slotStatus();
   if (args[0] === "acquire") return slotAcquire(args);
   if (args[0] === "release") return slotRelease(args);
-  die("usage: slot status | acquire <slot|any> <pr> [owner] | release <slot> <pr> | release <slot> --force", 2);
+  if (args[0] === "exec") return slotExec(args);
+  die("usage: slot status | acquire <slot|any> <pr> [owner] | release <slot> <pr> | release <slot> --force | " +
+    "exec <slot> <pr> devc.sh|repro.sh [args...]", 2);
+}
+
+// Run devc.sh or repro.sh in a slot's checkout for the PR that holds it.
+// Both work on the checkout they run from, and review sessions can't cd, so
+// this is how a session builds and runs in its slot.
+function slotExec(args: string[]): void {
+  const [, name, pr, script, ...rest] = args;
+  if (!name || !pr || !["devc.sh", "repro.sh"].includes(script)) {
+    die("usage: slot exec <slot> <pr> devc.sh|repro.sh [args...]", 2);
+  }
+  const slot = slots().find(([n]) => n === name) ?? die(`no slot ${name}`, 2);
+  const holder = new SlotLock(name).holder();
+  if (holder?.pr !== pr) die(`slot ${name} is ${holder ? `held for #${holder.pr}` : "free"}, not held for #${pr}`, 2);
+  const r = run([path.join(NC, script), ...rest], { cwd: slot[1], env: ENV, stdout: "inherit", stderr: "inherit" });
+  if (r.status !== 0) die(`${script} ${rest[0] ?? ""} exited ${r.status} in slot ${name}`, r.status > 0 ? r.status : 1);
 }
 
 function slotStatus(): void {

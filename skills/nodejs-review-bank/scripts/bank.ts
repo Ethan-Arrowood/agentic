@@ -8,6 +8,7 @@ import { me } from "./lib/github.ts";
 import { imageCmd } from "./lib/images.ts";
 import { prefetch } from "./lib/prefetch.ts";
 import { plan } from "./lib/queue.ts";
+import { SESSION_USAGE, sessionCmd } from "./lib/sessions.ts";
 import { slotCmd } from "./lib/slots.ts";
 import { sync } from "./lib/sync.ts";
 import { markActive, tickBackedOff, tickCmd } from "./lib/tick.ts";
@@ -34,6 +35,17 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts defer <pr> <reason...>          not worth reviewing yet: wait for the author, a push, a review, or DEFER_DAYS
   bank.ts unhold <pr>                     end a hold now
   bank.ts slot status|acquire <slot|any> <pr> [owner]|release <slot> <pr>|release <slot> --force
+  bank.ts slot exec <slot> <pr> devc.sh|repro.sh [args...]   run one in the checkout of a slot held for pr
+  bank.ts session start <pr> [--slot <name>]   prepare a prefetched entry in its own agent session,
+                                          verify the draft in a fresh one, and bank it
+  bank.ts session resume <pr> [--slot <name>] [message...]   continue the session (run its
+                                          Needs a run items in the slot, or pass a message), then verify and bank
+  bank.ts session verify <pr> [--slot <name>]   verify the draft again and bank it
+  bank.ts session open <pr>               run the review's session in the background with Remote Control,
+                                          for the user; prints its claude.ai link
+  bank.ts session close <pr>              stop it, so the bank can use the session again
+  bank.ts session archive <pr> [--delete] mark the session archived and stop it; --delete removes transcripts
+  bank.ts session cost [--days N]         what sessions cost (default the last 7 days)
   bank.ts image prune                     remove free slots' out/ volumes for unused images
 
 Env: NODE_REVIEW_BANK (bank dir), NODE_CLONE (default ~/dev/nodejs/node),
@@ -49,7 +61,9 @@ bank dormant; default 4), REFRESH_RETRY_HOURS and REFRESH_RETRY_MAX_HOURS
 (backoff after failed refreshes: 2, 4, 8 hours by default),
 TICK_BACKOFF_BASE_MINUTES (the loop's cadence; default 20) and
 TICK_BACKOFF_MAX_MINUTES (cap on the no-change backoff; default 240, 0 turns
-it off).
+it off), SESSION_CMD (default claude), SESSION_MODEL, SESSION_TIMEOUT_MINUTES
+(per session turn; default 60), SESSION_MAX_TOKENS (a longer earlier session
+is not resumed; default 200000), SESSION_TOOLS (more allowed tools).
 `;
 
 // The argument at i. A missing one exits 1, as it always has.
@@ -86,7 +100,7 @@ async function main(argv: string[]): Promise<void> {
     }
   }
   if (["tick", "sync", "plan", "prefetch"].includes(cmd)) me();
-  if (["sync", "present", "prefetch", "put", "set", "hold", "unhold"].includes(cmd)) markActive();
+  if (["sync", "present", "prefetch", "put", "set", "hold", "unhold", "session"].includes(cmd)) markActive();
   switch (cmd) {
     case "tick":
       await tickCmd(target(args, "tick"), args.includes("--refresh"));
@@ -135,6 +149,10 @@ async function main(argv: string[]): Promise<void> {
       break;
     case "slot":
       slotCmd(args);
+      break;
+    case "session":
+      if (!args.length) die(`usage: ${SESSION_USAGE}`, 2);
+      await sessionCmd(args);
       break;
     case "image":
       imageCmd(args);

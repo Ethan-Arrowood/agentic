@@ -128,9 +128,30 @@ The preparing session's triage (see [step 2](#2-prepare-each-planned-pr)) propos
 
 The reason is one line that quotes or links the comment it waits on, for example `mcollina asked for a benchmark (<comment URL>), no reply in 4 days`. When in doubt, review: the user can always skip.
 
+## Profiles
+
+The bank runs in one of two profiles:
+
+| | `full` (default) | `lean` |
+|-|------------------|--------|
+| Prepared ahead (`BANK_TARGET`) | 6 | 1 |
+| Slots | every row of `slots.tsv` | the first one, or none |
+| Sessions at once | several (see [Per-tool settings](#per-tool-settings)) | one, enforced by `bank.ts session` |
+| Image pulls and moves | each tick | none |
+| Ticks | a loop | none: `bank.ts next` when the user asks |
+
+`lean` is the old sequential queue on a small machine: the user asks for the next review, the bank presents the one it prepared, and prepares the one after it while they read.
+
+```bash
+scripts/bank.ts profile                    # the profile, and what this machine suggests
+scripts/bank.ts profile lean [--slots 0]   # save a choice in <bank>/config.json
+```
+
+The suggestion is `lean` under 8 CPUs or 16 GB of memory, and `lean --slots 0` without a container engine (podman or docker). It's only a suggestion: the profile changes only with `bank.ts profile <name>`, never by itself, and `BANK_PROFILE` overrides the saved one. `BANK_TARGET` and `BANK_SLOTS` still override the profile's defaults. With no slots, sessions put runs under *Open questions*, not *Needs a run*.
+
 ## The tick
 
-A tick is idempotent. Run it on a loop (see [Per-tool settings](#per-tool-settings)); missing one costs nothing.
+A tick is idempotent. In the `full` profile, run it on a loop (see [Per-tool settings](#per-tool-settings)); missing one costs nothing. In `lean`, `bank.ts next` runs one tick when the user asks for a review.
 
 **Backoff when quiet.** A tick where nothing changed (no woken hold, no landed, closed, or done entry, no recorded disposition, no stale entry, no `PREPARE` line, no image pull or move) counts as quiet. After the second quiet tick in a row, the next real tick waits twice the loop's cadence (`TICK_BACKOFF_BASE_MINUTES`, 20), then doubles again up to `TICK_BACKOFF_MAX_MINUTES` (240): 40, 80, 160, then 240 minutes. A tick fired before then prints one line saying when the next real tick is due, and makes no `gh` call. Any change resets the backoff, and so do `sync`, `present`, `prefetch`, `put`, `set`, `hold`, and `unhold`, since they mean the user is active. `tick --now` runs a real tick at once. Overnight and outside work hours the bank doesn't need to be current to the minute.
 
@@ -329,7 +350,7 @@ Screen entries don't count toward `BANK_TARGET`. `bank.ts plan --all` lists them
 
 When the user says they're ready ("next review", "show me the bank"):
 
-1. Run `bank.ts sync`, then `bank.ts present`. It marks the top `ready` entry (or `needs-run` if none are ready) as presented and prints it. Snoozed entries wait. Present the summary, with the PR's full URL, and the entry's `session:` line. A `screen` entry comes first: present its signals and the comment outline, not a review.
+1. Run `bank.ts sync`, then `bank.ts present` (in `lean`, run `bank.ts next` instead: one real tick, then present). It marks the top `ready` entry (or `needs-run` if none are ready) as presented and prints it. Snoozed entries wait. Present the summary, with the PR's full URL, and the entry's `session:` line. A `screen` entry comes first: present its signals and the comment outline, not a review.
    - If the summary isn't enough (they want to request changes, or have questions), run `bank.ts session open <pr>` and give the user its `remote:` link. The review's own session runs in the background with Remote Control, so they can use it from the Claude app or claude.ai, or with `claude attach <id>` on this machine. It has the whole transcript. Don't reread the dossier or the diff in this chat to answer for it.
    - When they're done with it, run `bank.ts session close <pr>`. While a session is open, `session start` and `resume` refuse to touch it (exit 3).
 2. [Stop and wait](references/review.md#stop-and-wait). Outlines and proofreading follow the [summary format](references/review.md#summary-format)'s *Review outline*.
@@ -344,7 +365,8 @@ On request, give the session roll-up from `bank.ts list --all`, grouped by dispo
 
 ### Claude Code
 
-- **Loop:** start it with the `loop` skill, for example `/loop 20m run one nodejs-review-bank tick`, or with no interval to let the session pace itself.
+- **Loop (`full` only):** start it with the `loop` skill, for example `/loop 20m run one nodejs-review-bank tick`, or with no interval to let the session pace itself.
+- **`lean`:** no loop. On "next review", run `bank.ts next`. Present what it presents. If it prints a `PREPARE` line, run `bank.ts prefetch <pr>` and then `bank.ts session start <pr>` in the background while the user reads. If nothing was ready, say the next review is being prepared and wait for the session to finish.
 - **Tick:** run `~/.claude/skills/nodejs-review-bank/scripts/bank.ts tick` with Bash in the background. A team queue refresh takes several minutes. Keep the `team queue:` and `tick:` lines in any summary of the output: they carry refresh failures and the backoff state.
 - **Review sessions:** run `bank.ts session start <pr> [--slot <name>]` and `bank.ts session resume <pr> --slot <name>` with Bash in the background, at most two holding slots and two read-only at a time. Each one notifies you when it exits. Report its last lines (`BANKED`, `DEFER`, or the failure) and release its slot. Don't open the dossier or the draft.
 - **Session command:** `bank.ts` runs `claude -p` with the brief on stdin, `--session-id <uuid>` (or `--resume <id>`), `--output-format json`, `--permission-mode dontAsk`, `--allowedTools` and `--disallowedTools` as in [Session briefs](#session-briefs), `--add-dir` for the clone, the dossier, and the slot, and `--name "review #<pr> (<role>)"`, from the bank's `sessions/` directory. `SESSION_CMD` (default `claude`), `SESSION_MODEL` (default: the CLI's), `SESSION_TIMEOUT_MINUTES` (60 per run), and `SESSION_TOOLS` (more allowed tools, comma-separated) change it. Sessions load the user's Claude Code settings, hooks, and skills like any other session.

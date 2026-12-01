@@ -295,7 +295,7 @@ class BankTest {
       TICK_BACKOFF_MAX_MINUTES: "0",
     };
     // NODE_TEST_CONTEXT is set by node --test, not by the user; keep it from the CLI.
-    for (const k of ["TERMINFO", "BANK_TARGET", "MY_TEAMS", "BLOCKS", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
+    for (const k of ["TERMINFO", "BANK_TARGET", "BANK_PROFILE", "BANK_SLOTS", "BANK_MACHINE", "MY_TEAMS", "BLOCKS", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
       "SESSION_MODEL", "SESSION_TOOLS", "SESSION_MAX_TOKENS", "SESSION_TIMEOUT_MINUTES"]) delete this.env[k];
     this.rules([]);
   }
@@ -2248,5 +2248,115 @@ describe("routing", { concurrency: 1 }, () => {
     b.cache("queue.stamp", ago({ minutes: 1 }));
     assertIn("re-review lane: 1 reviewed PRs", b.runBank(["tick"]).stdout);
     assert.equal(readText(path.join(b.bank, "cache", "rereview.tsv")).split("\t").slice(0, 5).join(" "), `NONE 7 - - ${A}`);
+  });
+});
+
+describe("profiles", { concurrency: 1 }, () => {
+  let b: BankTest;
+  beforeEach(() => { b = new BankTest(); });
+  afterEach(() => { b.cleanup(); });
+
+  const lean = () => b.runBank(["profile", "lean"]);
+  const candidates = (...ns: number[]) => {
+    b.cache("queue.tsv", ns.map((n) => `${n}\thttp\t-\n`).join(""));
+    b.cache("candidates.json", JSON.stringify(Object.fromEntries(ns.map((n) => [String(n), {
+      title: `PR ${n}`, draft: false, state: "OPEN", updated: ago({ hours: n }), head: A, author: "someone", paths: ["lib/net.js"] }]))));
+    b.cache("queue.stamp", ago({ minutes: 1 }));
+  };
+
+  test("profile shows the default and a suggestion, and saves a choice", () => {
+    let out = b.runBank(["profile"], { env: { ...b.env, BANK_MACHINE: "4,8,podman" } }).stdout;
+    assertIn("profile: full (from default): target 6", out);
+    assertIn("suggested: lean with 1 slot(s) (4 CPUs, 8 GB, podman: under 8 CPUs or 16 GB)", out);
+    out = b.runBank(["profile"], { env: { ...b.env, BANK_MACHINE: "4,8,-" } }).stdout;
+    assertIn("suggested: lean with 0 slot(s)", out);
+    out = b.runBank(["profile", "lean"], { env: { ...b.env, BANK_MACHINE: "16,64,podman" } }).stdout;
+    assertIn("note: this machine suggests full", out);
+    assert.deepEqual(JSON.parse(readText(path.join(b.bank, "config.json"))), { profile: "lean" });
+    assertIn("profile: lean (from", b.runBank(["profile"]).stdout);
+    assert.equal(b.runBank(["profile", "tiny"], { check: false }).returncode, 2);
+    assert.equal(b.runBank(["profile", "lean", "--slots", "3"], { check: false }).returncode, 2);
+  });
+
+  test("lean plans one pr ahead", () => {
+    candidates(5, 6, 7);
+    lean();
+    const out = b.runBank(["plan"]).stdout;
+    assert.deepEqual(splitlines(out).filter((l) => l.startsWith("PREPARE")).length, 1);
+    assert.equal(splitlines(b.runBank(["plan"], { env: { ...b.env, BANK_PROFILE: "full" } }).stdout)
+      .filter((l) => l.startsWith("PREPARE")).length, 3);
+  });
+
+  test("lean uses one slot, or none", () => {
+    b.makeSlots("1", "2");
+    lean();
+    const status = b.runBank(["slot", "status"]).stdout;
+    assertIn("slot 1:", status);
+    assertNotIn("slot 2:", status);
+    b.runBank(["slot", "acquire", "any", "5"]);
+    assert.equal(b.runBank(["slot", "acquire", "any", "6"], { check: false }).returncode, 3);
+    b.runBank(["profile", "lean", "--slots", "0"]);
+    assertNotIn("slot 1:", b.runBank(["slot", "status"]).stdout);
+  });
+
+  test("lean skips image upkeep", () => {
+    b.makeSlots("1", "2");
+    b.devcState({ slots: { 1: { container_image: "0".repeat(12) }, 2: { container_image: "0".repeat(12) } } });
+    b.hubSays();
+    b.cache("queue.stamp", ago({ minutes: 1 }));
+    lean();
+    assertIn("image: skipped (lean profile)", b.runBank(["tick"]).stdout);
+    assert.deepEqual(b.devcCalls(), []);
+  });
+
+  test("lean runs one session at a time", async () => {
+    lean();
+    for (const n of [5, 6]) {
+      b.writeEntry(n, { state: "preparing", lease: ago({ minutes: 1 }) });
+      fs.mkdirSync(path.join(b.bank, "dossier", String(n)), { recursive: true });
+    }
+    writeText(path.join(b.fake, "turns.json"), JSON.stringify({ prepare: [{ sleep: 5, write: { "draft.md": "## D\n" } }] }));
+    const p = b.popenBank(["session", "start", "5"]);
+    const pid = path.join(b.bank, "locks", "session-5.pid");
+    for (let i = 0; i < 100 && !exists(pid); i++) await sleep(100);
+    const q = b.runBank(["session", "start", "6"], { check: false });
+    assert.equal(q.returncode, 3, q.stdout + q.stderr);
+    assertIn("the lean profile runs 1 session(s) at a time; #5 is running", q.stderr);
+    p.child.kill("SIGKILL");
+  });
+
+  test("a bank with no slots tells sessions to keep runs out of needs a run", () => {
+    b.runBank(["profile", "lean", "--slots", "0"]);
+    b.writeEntry(5, { state: "preparing", lease: ago({ minutes: 1 }) });
+    fs.mkdirSync(path.join(b.bank, "dossier", "5"), { recursive: true });
+    writeText(path.join(b.fake, "turns.json"), JSON.stringify({ prepare: [{ write: { "draft.md": "## D\n" } }],
+      verify: [{ write: { "summary.md": "## S\n" } }] }));
+    b.runBank(["session", "start", "5"]);
+    const prompt = JSON.parse(splitlines(readText(path.join(b.fake, "calls.log"))).find((l) => l.includes('"prompt"'))!).prompt;
+    assertIn("This bank has no build slots", prompt);
+  });
+
+  test("next ticks, then presents the top ready entry", () => {
+    lean();
+    b.writeEntry(5, { state: "ready", updated_at: ago({ hours: 1 }) }, "## Review of 5\n");
+    candidates(6);
+    b.rules([b.syncRule(prNode(5, A))]);
+    const out = b.runBank(["next"]).stdout;
+    assertIn("tick ", out);
+    assertIn("Review of 5", out);
+    assert.equal(b.entry(5).state, "presented");
+    // The bank had room for one more: the open entry fills a lean target of 1.
+    assertIn("plan: bank is full", out);
+    const again = b.runBank(["next"], { check: false });
+    assert.equal(again.returncode, 1);
+    assertIn("still presented", again.stderr);
+  });
+
+  test("next with nothing ready says what to prepare", () => {
+    lean();
+    candidates(6);
+    const out = b.runBank(["next"]).stdout;
+    assertIn("PREPARE 6", out);
+    assertIn("next: nothing ready; prepare the PREPARE line above, then run next again", out);
   });
 });

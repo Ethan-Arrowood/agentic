@@ -2107,6 +2107,34 @@ describe("sessions", { concurrency: 1 }, () => {
     assert.ok(!exists(path.join(b.bank, "locks", "open-5.json")));
   });
 
+  test("slot exec runs devc.sh in the checkout of a slot held for the pr", () => {
+    b.makeSlots("1", "2");
+    b.runBank(["slot", "acquire", "2", "5"]);
+    b.devcState({});
+    b.runBank(["slot", "exec", "2", "5", "devc.sh", "status"]);
+    assert.deepEqual(b.devcCalls("status"), [["slot2", "status"]]);
+    for (const [slot, pr] of [["1", "5"], ["2", "6"]]) {
+      const p = b.runBank(["slot", "exec", slot, pr, "devc.sh", "status"], { check: false });
+      assert.equal(p.returncode, 2, `${slot} ${pr}: ${p.stderr}`);
+    }
+    assert.equal(b.runBank(["slot", "exec", "2", "5", "rm", "-rf", "x"], { check: false }).returncode, 2);
+  });
+
+  test("a session with a slot may run slot exec for it, not the scripts directly", () => {
+    b.makeSlots("1", "2");
+    b.runBank(["slot", "acquire", "2", "5"]);
+    b.writeEntry(5, { state: "needs-run", session: "claude:x", session_cwd: path.join(b.bank, "sessions") });
+    fs.mkdirSync(path.join(b.bank, "dossier", "5"), { recursive: true });
+    turns({ resume: [{ write: { "draft.md": DRAFT } }], verify: [{ write: { "summary.md": SUMMARY } }] });
+    // The resume fails (no transcript for session x); only its command line matters here.
+    b.runBank(["session", "resume", "5", "--slot", "2"], { check: false });
+    const call = claudeCalls().find((c) => c.role === "resume" || c.role === "prepare")!;
+    const allowed = opt(call.argv, "--allowedTools")!;
+    assertIn("slot exec 2 5:*)", allowed);
+    assertNotIn("devc.sh:*", allowed);
+    assertIn("slot exec 2 5 devc.sh", call.prompt);
+  });
+
   test("cost sums the session log", () => {
     b.cache("sessions.tsv", "at\tpr\trole\tsession\tstatus\tseconds\tcost_usd\tturns\tcontext\n"
       + `${ago({ hours: 1 })}\t5\tprepare\tclaude:a\tok\t100\t1.5000\t3\t10\n`

@@ -35,6 +35,7 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts defer <pr> <reason...>          not worth reviewing yet: wait for the author, a push, a review, or DEFER_DAYS
   bank.ts unhold <pr>                     end a hold now
   bank.ts slot status|acquire <slot|any> <pr> [owner]|release <slot> <pr>|release <slot> --force
+  bank.ts slot exec <slot> <pr> devc.sh|repro.sh [args...]   run one in the checkout of a slot held for pr
   bank.ts session start <pr> [--slot <name>]   prepare a prefetched entry in its own agent session,
                                           verify the draft in a fresh one, and bank it
   bank.ts session resume <pr> [--slot <name>] [message...]   continue the session (run its

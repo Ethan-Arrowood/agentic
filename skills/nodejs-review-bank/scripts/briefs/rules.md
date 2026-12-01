@@ -9,9 +9,11 @@ Rules:
   awk, head, tail, cut, sort, uniq, wc, jq): no cd, shell variables, loops, ";" chains, or python.
   Write paths out in full, and read JSON with jq or the Read tool.
 - Quote words that start with = (zsh expands =cmd).
-- Slot: {{slot}}. Without a slot, never check out, build, or run node. With one, work only in its
-  checkout, through {{nc}}/devc.sh and {{nc}}/repro.sh, following the nodejs-review-bank skill's
-  run recipes (its "Slots" section).
+- Slot: {{slot}}. Without a slot, never check out, build, or run node. With one, run devc.sh and
+  repro.sh only as `{{exec}} devc.sh <args>` or `{{exec}} repro.sh <args>`: that runs them in the
+  slot's checkout, which you can't cd into. Paths in their arguments are relative to the checkout.
+  Write files there (such as .claude/tmp/) with the Write tool, and use git -C <slot path> for git.
+  Follow the nodejs-review-bank skill's run recipes (its "Slots" section) that way.
 - Read discussion only from discussion.json. Cite file:line for code claims. Cite dossier facts by
   file and field, or by author and time. ci.txt wins over older CI comments. GitHub Actions results
   are in gates.json. A posted result older than timeline.json's head_pushed_at is likely for an older head.

@@ -79,12 +79,17 @@ function briefVars(e: Entry, head: string, slot: string | null): Record<string, 
   return {
     pr: e.pr, url: `https://github.com/${REPO}/pull/${e.pr}`, lane: e.lane, head, dossier: path.join(DOSSIER, e.pr),
     clone: CLONE, nc: NC, bank: BANK_SCRIPT, ref: `refs/review-bank/${e.pr}`,
-    slot: slot ? `${slot}, held for you; build and run only there` : "none",
+    slot: slot ? `${slot} (slot ${slotName(slot)}), held for you; build and run only there` : "none",
+    exec: slot ? `${BANK_SCRIPT} slot exec ${slotName(slot)} ${e.pr}` : "(no slot)",
     rereview: hasValue(e.rereview_from)
       ? `This is a re-review: the user's last decisive review was at ${e.rereview_from}. Focus on what changed since.`
       : "",
     earlier: earlierSummary(e.pr) ?? "none",
   };
+}
+
+function slotName(p: string): string {
+  return slots().find(([, sp]) => sp === p)?.[0] ?? "?";
 }
 
 // The most recent archived review of pr, or null.
@@ -109,7 +114,7 @@ function allowedTools(pr: string, slot: string | null): string[] {
     "Bash(cat:*)", "Bash(jq:*)", "Bash(sort:*)", "Bash(uniq:*)", "Bash(diff:*)", "Bash(cut:*)", "Bash(tr:*)",
     "Bash(nl:*)", "Bash(ls:*)", "Bash(echo:*)", `Bash(${BANK_SCRIPT} show:*)`];
   if (slot) {
-    tools.push(`Bash(${NC}/devc.sh:*)`, `Bash(${NC}/repro.sh:*)`, `Edit(/${slot}/**)`, `Write(/${slot}/**)`, "Bash(mkdir:*)");
+    tools.push(`Bash(${BANK_SCRIPT} slot exec ${slotName(slot)} ${pr}:*)`, `Edit(/${slot}/**)`, `Write(/${slot}/**)`);
   }
   return [...tools, ...SESSION_TOOLS.split(",").map((t) => t.trim()).filter(Boolean)];
 }

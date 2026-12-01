@@ -265,7 +265,7 @@ scripts/bank.ts slot release <slot> <pr>        # refuses while the checkout has
 Rules:
 
 - Acquire before the agent starts, release after it reports. Never give one slot to two agents, or one PR two slots (`repro.sh` uses a `repro-<pr>` branch in the shared repository).
-- An agent works only in its slot's checkout, through `nodejs-contribute`'s `devc.sh` and `repro.sh`, always with `QUIC=1` (see [Slot images](#slot-images)).
+- An agent works only in its slot's checkout, through `nodejs-contribute`'s `devc.sh` and `repro.sh`, always with `QUIC=1` (see [Slot images](#slot-images)). A review session can't `cd` into it, so it runs them as `bank.ts slot exec <slot> <pr> devc.sh|repro.sh [args...]`, which runs them in the checkout of a slot held for that PR, with the bank's `QUIC=1`.
 - `repro.sh` leaves the PR's build in `out/`. Run `devc.sh build` in the slot before anything that needs `main`'s binary.
 - A slot lock left without an owner record (a crash during `acquire`) is reclaimed after 60 seconds. `slot status` shows it.
 - Claude Code blocks `rm -rf` on variable paths. Clean up with literal paths.

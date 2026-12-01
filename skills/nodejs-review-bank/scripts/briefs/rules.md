@@ -11,7 +11,8 @@ Rules:
 - Quote words that start with = (zsh expands =cmd).
 - Slot: {{slot}}. Without a slot, never check out, build, or run node. With one, run devc.sh and
   repro.sh only as `{{exec}} devc.sh <args>` or `{{exec}} repro.sh <args>`: that runs them in the
-  slot's checkout, which you can't cd into. Paths in their arguments are relative to the checkout.
+  slot's checkout, which you can't cd into, with QUIC=1 (slots always build with QUIC). Paths in their
+  arguments are relative to the checkout.
   Write files there (such as .claude/tmp/) with the Write tool, and use git -C <slot path> for git.
   Follow the nodejs-review-bank skill's run recipes (its "Slots" section) that way.
 - Read discussion only from discussion.json. Cite file:line for code claims. Cite dossier facts by

@@ -26,7 +26,6 @@ const HERE = import.meta.dirname;
 const SCRIPTS = path.dirname(HERE);
 const BANK_CMD = (process.env.BANK_CMD ? process.env.BANK_CMD.split(/\s+/).filter(Boolean) : [process.execPath, "bank.ts"])
   .map((a) => (isFile(path.resolve(SCRIPTS, a)) ? path.resolve(SCRIPTS, a) : a));
-const RQ_REAL = realpath(path.resolve(SCRIPTS, "../../nodejs-review-queue/scripts"));
 const NC_REAL = realpath(path.resolve(SCRIPTS, "../../nodejs-contribute/scripts"));
 const FIELDS = ["pr", "url", "title", "author", "lane", "state", "head", "pr_head", "acted_head", "created_at",
   "prepared_at", "presented_at", "updated_at", "my_teams", "rereview_from",
@@ -248,10 +247,11 @@ class BankTest {
   tmp: string;
   bank: string;
   fake: string;
-  rq: string;
   nc: string;
-  queueOut: string;
-  rereviewOut: string;
+  userRules: Obj[] = [];
+  // Fake gh answers for the team queue and the re-review lane (teamQueue,
+  // reviewed), kept after any rules a test sets.
+  routingRules: { queue: Obj[]; reviewed: Obj[] } = { queue: [], reviewed: [] };
   hub: string;
   env: Env;
   children: Popen[] = [];
@@ -273,16 +273,6 @@ class BankTest {
       + `print -r -- "gh lock $l" >> "${this.fake}/git-node.log"\n`
       + 'print -rn -- "${FAKE_NCU_OUT:-}" >&2\nexit ${FAKE_NCU_RC:-0}\n');
     fs.chmodSync(path.join(fakebin, "git-node"), 0o755);
-    // Sibling skills: real lib.sh and discussion.sh, stubbed queue scripts.
-    this.rq = path.join(this.tmp, "rq");
-    fs.mkdirSync(this.rq);
-    for (const f of ["lib.sh", "discussion.sh"]) fs.symlinkSync(path.join(RQ_REAL, f), path.join(this.rq, f));
-    this.queueOut = path.join(this.tmp, "queue.out");
-    this.rereviewOut = path.join(this.tmp, "rereview.out");
-    writeText(this.queueOut, "");
-    writeText(this.rereviewOut, "");
-    writeText(path.join(this.rq, "build-queue.sh"), `#!/bin/zsh\ncat "${this.queueOut}"\nexit $` + "{QUEUE_RC:-0}\n");
-    writeText(path.join(this.rq, "rereview.py"), `import sys\nsys.stdout.write(open("${this.rereviewOut}").read())\n`);
     this.nc = path.join(this.tmp, "nc");
     fs.mkdirSync(this.nc);
     writeText(path.join(this.nc, "ci-status.sh"),
@@ -290,7 +280,7 @@ class BankTest {
     fs.copyFileSync(path.join(HERE, "fake_devc.py"), path.join(this.nc, "devc.sh"));
     fs.copyFileSync(path.join(HERE, "fake_claude.py"), path.join(fakebin, "claude"));
     fs.chmodSync(path.join(fakebin, "claude"), 0o755);
-    for (const p of [path.join(this.rq, "build-queue.sh"), path.join(this.nc, "ci-status.sh"), path.join(this.nc, "devc.sh")]) {
+    for (const p of [path.join(this.nc, "ci-status.sh"), path.join(this.nc, "devc.sh")]) {
       fs.chmodSync(p, 0o755);
     }
     this.hub = path.join(this.tmp, "hub.json");
@@ -298,14 +288,14 @@ class BankTest {
       ...process.env, NODE_REVIEW_BANK: this.bank, FAKE_GH_DIR: this.fake,
       FAKE_DEVC_DIR: this.fake, DEVC_HUB_URL: pathToFileURL(this.hub).href,
       PATH: `${fakebin}:${process.env.PATH}`, ME: "me", GH_MIN_GAP: "0",
-      GH_RETRY_SLEEP: "0", RQ_SCRIPTS: this.rq, NC_SCRIPTS: this.nc,
+      GH_RETRY_SLEEP: "0", SEARCH_SLEEP: "0", NC_SCRIPTS: this.nc,
       NODE_CLONE: path.join(this.tmp, "clone"), REFRESH_MINUTES: "100000",
       SESSION_CMD: path.join(fakebin, "claude"), FAKE_CLAUDE_DIR: this.fake, CLAUDE_CONFIG_DIR: path.join(this.tmp, "claude"),
       // Off by default here: most tests run several ticks in a row.
       TICK_BACKOFF_MAX_MINUTES: "0",
     };
     // NODE_TEST_CONTEXT is set by node --test, not by the user; keep it from the CLI.
-    for (const k of ["TERMINFO", "BANK_TARGET", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
+    for (const k of ["TERMINFO", "BANK_TARGET", "MY_TEAMS", "BLOCKS", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
       "SESSION_MODEL", "SESSION_TOOLS", "SESSION_MAX_TOKENS", "SESSION_TIMEOUT_MINUTES"]) delete this.env[k];
     this.rules([]);
   }
@@ -318,7 +308,53 @@ class BankTest {
   }
 
   rules(rules: Obj[]): void {
-    writeText(path.join(this.fake, "rules.json"), JSON.stringify(rules));
+    this.userRules = rules;
+    const { queue, reviewed } = this.routingRules;
+    // With no queue or reviewed PRs set, their searches find nothing.
+    writeText(path.join(this.fake, "rules.json"), JSON.stringify([...rules, ...queue, ...reviewed,
+      { match: ["search/issues", "in:comments"], stdout: "" },
+      { match: ["search/issues", "reviewed-by:"], stdout: "" }]));
+  }
+
+  /** The team queue the bank should find, as queue.tsv rows: <pr>\t<unchecked teams>\t<checked teams>. */
+  teamQueue(tsv: string): void {
+    const rows = splitlines(tsv).filter(Boolean).map((l) => l.split("\t"));
+    const teams = (v: string | undefined) => (!v || v === "-" ? [] : v.split(","));
+    this.routingRules.queue = [
+      { match: ["search/issues", "in:comments"], stdout: rows.map((r) => r[0]).join("\n") + "\n" },
+      ...rows.map((r) => ({ match: ["--paginate", `issues/${r[0]}/comments`], stdout: "Review requested:\n\n"
+        + [...teams(r[1]).map((t) => `- [ ] @nodejs/${t}`), ...teams(r[2]).map((t) => `- [x] @nodejs/${t}`)].join("\n") + "\n" })),
+    ];
+    this.rules(this.userRules);
+  }
+
+  /**
+   * PRs the user reviewed, as rereview.tsv rows (bucket pr my_state
+   * my_state_commit my_last_review_commit head approvals mergeable updated
+   * [created labels]). The fake GraphQL answer makes the bank classify each
+   * row into its bucket again.
+   */
+  reviewed(tsv: string): void {
+    const rows = splitlines(tsv).filter(Boolean).map((l) => l.split("\t"));
+    const nodes = Object.fromEntries(rows.map(([, n, state, stateCommit, lastCommit, head, approvals, mergeable,
+      updated, created, labels]) => {
+      const reviews: Obj[] = [{ author: { login: "me" }, state, commit: { oid: stateCommit }, submittedAt: ago({ hours: 3 }) }];
+      if (lastCommit !== stateCommit) {
+        reviews.push({ author: { login: "me" }, state: "COMMENTED", commit: { oid: lastCommit }, submittedAt: ago({ hours: 2 }) });
+      }
+      const others = Number(approvals) - (state === "APPROVED" ? 1 : 0);
+      for (let i = 0; i < others; i++) {
+        reviews.push({ author: { login: `other${i}` }, state: "APPROVED", commit: { oid: head }, submittedAt: ago({ hours: 1 }) });
+      }
+      return [`p${n}`, { number: Number(n), title: `PR ${n}`, createdAt: created || ago({ days: 10 }), updatedAt: updated,
+        headRefOid: head, mergeable, labels: { nodes: (!labels || labels === "-" ? [] : labels.split(",")).map((name) => ({ name })) },
+        reviews: { nodes: reviews } }];
+    }));
+    this.routingRules.reviewed = [
+      { match: ["search/issues", "reviewed-by:"], stdout: rows.map((r) => r[1]).join("\n") + "\n" },
+      { match: ["graphql", "mergeable labels(first:50)"], stdout: { data: { repository: nodes } } },
+    ];
+    this.rules(this.userRules);
   }
 
   calls(): any[] {
@@ -505,7 +541,7 @@ class BankTest {
         isResolved: false, isOutdated: false, path: "lib/net.js", line: 1,
         comments: { nodes } }] } } } } };
     this.rules([{ match: ["graphql", "reviewThreads"], stdout: disc }]);
-    const p = runSync("zsh", [path.join(RQ_REAL, "discussion.sh"), "--json", "5"], { env: env ?? this.env, timeout: 60 });
+    const p = this.runBank(["discussion", "5"], { env: env ?? this.env, check: false });
     assert.equal(p.returncode, 0, p.stderr);
     return JSON.parse(p.stdout);
   }
@@ -540,7 +576,9 @@ class BankTest {
   devcCalls(cmd: string | null = null): [string, string][] {
     const p = path.join(this.fake, "calls.log");
     const calls: any[] = exists(p) ? splitlines(readText(p)).map((l) => JSON.parse(l)) : [];
-    return calls.map((c) => {
+    // fake_gh logs to the same file: its entries are gh's arguments, which
+    // never start with an absolute path.
+    return calls.filter((c) => !(Array.isArray(c) && typeof c[0] === "string" && !c[0].startsWith("/"))).map((c) => {
       if (!Array.isArray(c) || c.length !== 2) throw new Error(`cannot unpack ${JSON.stringify(c)} into (checkout, command)`);
       return c as [string, string];
     }).filter(([, k]) => cmd === null || cmd === k).map(([c, k]) => [path.basename(c), k]);
@@ -720,7 +758,7 @@ describe("bank", { concurrency: 1 }, () => {
   });
 
   test("a metadata failure keeps the queue and finishes the tick", () => {
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([{ match: ["graphql", "files(first:100)"], rc: 1, stderr: "boom" }]);
     const out = b.runBank(["tick", "--refresh"]).stdout;
     assertIn("metadata FAILED", out);
@@ -986,7 +1024,7 @@ describe("bank", { concurrency: 1 }, () => {
 
   test("cq ci checks the oldest result first", () => {
     const rows = [1, 2, 3, 4, 5, 6].map((n) => b.rereviewRow(n, { updated: ago({ minutes: n }) })).join("");
-    writeText(b.rereviewOut, rows);
+    b.reviewed(rows);
     b.cache("queue.stamp", ago({ minutes: 1 }));
     const stale = Object.fromEntries([1, 2, 3, 4, 5].map((n) =>
       [String(n), { head: A.slice(0, 12), ok: false, line: "CI=NO-RUN", at: ago({ hours: 2 }) }]));
@@ -997,7 +1035,7 @@ describe("bank", { concurrency: 1 }, () => {
   });
 
   test("ci is keyed by the head ci status reports", () => {
-    writeText(b.rereviewOut, b.rereviewRow(5));
+    b.reviewed(b.rereviewRow(5));
     b.cache("queue.stamp", ago({ minutes: 1 }));
     const env = { ...b.env, FAKE_CI_HEAD: "b".repeat(12) };
     const out = b.runBank(["tick"], { env }).stdout;
@@ -1272,10 +1310,11 @@ describe("bank", { concurrency: 1 }, () => {
   });
 
   test("discussion reads the repo from REPO", () => {
-    b.runDiscussion([], { ...b.env, REPO: "someorg/somerepo" });
-    const q = b.calls().filter((c: string[]) => c.includes("graphql"))[0];
-    assertIn("o=someorg", q);
-    assertIn("r=somerepo", q);
+    const empty = { totalCount: 0, nodes: [] };
+    b.rules([{ match: ["graphql", 'owner:"someorg",name:"somerepo"', "reviewThreads"],
+      stdout: { data: { repository: { pullRequest: { reviews: empty, comments: empty, reviewThreads: empty } } } } }]);
+    const p = b.runBank(["discussion", "5"], { env: { ...b.env, REPO: "someorg/somerepo" } });
+    assert.equal(JSON.parse(p.stdout).pr, 5);
   });
 
   test("hold keeps a candidate with no entry out of the plan", () => {
@@ -1504,7 +1543,7 @@ describe("bank", { concurrency: 1 }, () => {
     b.runBank(["sync"]);
     assert.equal(b.entry(5).wait_for, `reviews=1,push=${A.slice(0, 12)},ci`);
     // A tick checks CI for the held cq candidate, and the next sync wakes it.
-    writeText(b.rereviewOut, b.rereviewRow(5));
+    b.reviewed(b.rereviewRow(5));
     b.cache("queue.stamp", ago({ minutes: 1 }));
     b.runBank(["tick"]);
     assert.equal(b.entry(5).state, "waiting");
@@ -1699,7 +1738,7 @@ describe("bank", { concurrency: 1 }, () => {
     const env = { ...b.env, REFRESH_MINUTES: "120" };
     b.fillBank();
     b.cache("queue.stamp", ago({ hours: 3 }));
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([b.queueRule([5]), b.syncRule(...[0, 1, 2, 3, 4, 5].map((i) => prNode(100 + i, A)))]);
     const out = b.runBank(["tick"], { env }).stdout;
     assertIn("dormant (bank full)", out);
@@ -1712,7 +1751,7 @@ describe("bank", { concurrency: 1 }, () => {
     const env = { ...b.env, REFRESH_MINUTES: "120" };
     b.cache("queue.stamp", ago({ hours: 3 }));
     b.cache("activity.json", JSON.stringify({ at: ago({ hours: 5 }) }));
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([b.queueRule([5])]);
     const out = b.runBank(["tick"], { env }).stdout;
     assertIn("dormant (no activity since", out);
@@ -1723,7 +1762,7 @@ describe("bank", { concurrency: 1 }, () => {
     const env = { ...b.env, REFRESH_MINUTES: "120" };
     b.cache("queue.stamp", ago({ hours: 3 }));
     b.cache("activity.json", JSON.stringify({ at: ago({ minutes: 30 }) }));
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([b.queueRule([5])]);
     const out = b.runBank(["tick"], { env }).stdout;
     assertIn("team queue: 1 PRs", out);
@@ -1733,7 +1772,7 @@ describe("bank", { concurrency: 1 }, () => {
     const env = { ...b.env, REFRESH_MINUTES: "120" };
     b.fillBank();
     b.cache("queue.stamp", ago({ hours: 7 }));
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([b.queueRule([5]), b.syncRule(...[0, 1, 2, 3, 4, 5].map((i) => prNode(100 + i, A)))]);
     const out = b.runBank(["tick"], { env }).stdout;
     assertIn("team queue: 1 PRs", out);
@@ -1742,7 +1781,7 @@ describe("bank", { concurrency: 1 }, () => {
   });
 
   test("a failed refresh backs off two four then eight hours", () => {
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([{ match: ["graphql", "files(first:100)"], rc: 1, stderr: "HTTP 502: Bad Gateway", stdout: "" }]);
     let out = b.runBank(["tick"]).stdout;
     assert.match(out, /team queue: .*metadata FAILED.*HTTP 502.*failed 1 time\(s\) in a row, next try after/);
@@ -1766,7 +1805,7 @@ describe("bank", { concurrency: 1 }, () => {
 
   test("a successful refresh clears the failure count", () => {
     b.cache("queue-attempt.json", JSON.stringify({ at: ago({ hours: 9 }), failures: 3, error: "x" }));
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([b.queueRule([5])]);
     b.runBank(["tick"]);
     const attempt = JSON.parse(readText(path.join(b.bank, "cache", "queue-attempt.json")));
@@ -1775,13 +1814,13 @@ describe("bank", { concurrency: 1 }, () => {
 
   test("refresh forces a refresh during failure backoff", () => {
     b.cache("queue-attempt.json", JSON.stringify({ at: ago({ minutes: 5 }), failures: 1, error: "x" }));
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([b.queueRule([5])]);
     assertIn("team queue: 1 PRs", b.runBank(["tick", "--refresh"]).stdout);
   });
 
   test("graphql keeps the message of a failure without an errors list", () => {
-    writeText(b.queueOut, "5\thttp\t-\n");
+    b.teamQueue("5\thttp\t-\n");
     b.rules([{ match: ["graphql", "files(first:100)"], rc: 1, stdout: {
       message: "You have exceeded a secondary rate limit.", documentation_url: "x" } }]);
     const out = b.runBank(["tick", "--refresh"]).stdout;
@@ -1837,7 +1876,7 @@ describe("bank", { concurrency: 1 }, () => {
   test("a prepare line counts as a change", () => {
     const env = b.backoffEnv();
     b.cache("tick.json", JSON.stringify({ quiet: 2, next_due: null }));
-    writeText(b.rereviewOut, `RE-REVIEW\t5\tAPPROVED\t${A}\t${A}\t${B}\t1\tMERGEABLE\t${ago({ minutes: 1 })}\n`);
+    b.reviewed(`RE-REVIEW\t5\tAPPROVED\t${A}\t${A}\t${B}\t1\tMERGEABLE\t${ago({ minutes: 1 })}\n`);
     const out = b.quietTick(env);
     assertIn("PREPARE 5", out);
     assert.equal(b.tickState().quiet, 0);
@@ -2142,5 +2181,72 @@ describe("sessions", { concurrency: 1 }, () => {
       + `${ago({ days: 30 })}\t6\tprepare\tclaude:c\tok\t100\t9.0000\t3\t10\n`);
     const out = b.runBank(["session", "cost"]).stdout;
     assertIn("2 runs for 1 PRs, $2.00, $2.00 per PR", out);
+  });
+});
+
+describe("routing", { concurrency: 1 }, () => {
+  let b: BankTest;
+  beforeEach(() => { b = new BankTest(); });
+  afterEach(() => { b.cleanup(); });
+
+  test("the team queue keeps only the bot's checkboxes for the user's teams", () => {
+    b.rules([
+      { match: ["search/issues", '"@nodejs/http"'], stdout: "10\n11\n" },
+      { match: ["search/issues", '"@nodejs/net"'], stdout: "11\n12\n" },
+      { match: ["issues/10/comments"], stdout: "Review requested:\n\n- [ ] @nodejs/http\n- [x] @nodejs/net\n- [ ] @nodejs/tsc\n" },
+      { match: ["issues/11/comments"], stdout: "Review requested:\n\n- [x] @nodejs/http\n" },
+      // A human mentioned @nodejs/net on 12; the bot asked no team.
+      { match: ["issues/12/comments"], stdout: "" },
+      { match: ["graphql", "files(first:100)"], stdout: { data: { repository: {} } } },
+    ]);
+    const out = b.runBank(["tick", "--refresh"]).stdout;
+    assertIn("team queue: 2 PRs", out);
+    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")), "10\thttp\tnet\n11\t-\thttp\n");
+  });
+
+  test("a failed search makes the queue incomplete and keeps the previous rows", () => {
+    b.cache("queue.tsv", "9\tnet\t-\n");
+    b.rules([
+      { match: ["search/issues", '"@nodejs/net"'], rc: 1, stderr: "HTTP 502" },
+      { match: ["search/issues", '"@nodejs/http"'], stdout: "10\n" },
+      { match: ["issues/10/comments"], stdout: "- [ ] @nodejs/http\n" },
+      { match: ["graphql", "files(first:100)"], stdout: { data: { repository: {} } } },
+    ]);
+    const out = b.runBank(["tick", "--refresh"]).stdout;
+    assert.match(out, /team queue: INCOMPLETE \(failed calls: search:net\)/);
+    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")), "9\tnet\t-\n10\thttp\t-\n");
+    assert.ok(!exists(path.join(b.bank, "cache", "queue.stamp")));
+  });
+
+  test("the re-review lane sorts reviewed prs into buckets", () => {
+    const old = ago({ days: 10 }), recent = ago({ days: 1 });
+    b.reviewed([
+      `-\t1\tCHANGES_REQUESTED\t${C}\t${C}\t${A}\t0\tMERGEABLE\t${recent}\t${old}\t-`,
+      `-\t2\tAPPROVED\t${C}\t${A}\t${A}\t1\tMERGEABLE\t${recent}\t${old}\t-`,
+      `-\t3\tAPPROVED\t${A}\t${A}\t${A}\t1\tUNKNOWN\t${recent}\t${old}\thttp`,
+      `-\t4\tAPPROVED\t${A}\t${A}\t${A}\t1\tMERGEABLE\t${recent}\t${recent}\t-`,
+      `-\t5\tAPPROVED\t${A}\t${A}\t${A}\t2\tMERGEABLE\t${recent}\t${old}\tcommit-queue`,
+      `-\t6\tCHANGES_REQUESTED\t${A}\t${A}\t${A}\t0\tMERGEABLE\t${recent}\t${old}\t-`,
+    ].join("\n"));
+    b.cache("queue.stamp", ago({ minutes: 1 }));
+    b.runBank(["tick"]);
+    const buckets = splitlines(readText(path.join(b.bank, "cache", "rereview.tsv"))).map((l) => l.split("\t").slice(0, 2).join(" "));
+    // 2: approved at C, only commented at A since, so the approval doesn't cover the head.
+    // 4: one approval on a PR open under 7 days isn't enough.
+    assert.deepEqual(buckets, ["RE-REVIEW-ASAP 1", "RE-REVIEW 2", "CQ-CANDIDATE 3", "CURRENT 4", "CURRENT 5", "UNADDRESSED 6"]);
+  });
+
+  test("a deleted reviewed pr is skipped, and a comment-only review has no bucket", () => {
+    b.rules([
+      { match: ["search/issues", "reviewed-by:"], stdout: "7\n8\n" },
+      { match: ["graphql", "mergeable labels(first:50)"], stdout: { data: { repository: { p8: null, p7: {
+        number: 7, title: "PR 7", createdAt: ago({ days: 10 }), updatedAt: ago({ hours: 1 }), headRefOid: A,
+        mergeable: "MERGEABLE", labels: { nodes: [] },
+        reviews: { nodes: [{ author: { login: "me" }, state: "COMMENTED", commit: { oid: A }, submittedAt: ago({ hours: 2 }) }] } } } },
+        errors: [{ type: "NOT_FOUND", message: "no PR 8" }] } },
+    ]);
+    b.cache("queue.stamp", ago({ minutes: 1 }));
+    assertIn("re-review lane: 1 reviewed PRs", b.runBank(["tick"]).stdout);
+    assert.equal(readText(path.join(b.bank, "cache", "rereview.tsv")).split("\t").slice(0, 5).join(" "), `NONE 7 - - ${A}`);
   });
 });

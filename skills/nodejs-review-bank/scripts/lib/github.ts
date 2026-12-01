@@ -13,11 +13,11 @@ export function me(): string {
   return login;
 }
 
-// One gh call through the serializing shim. Backs off 1 to 5 minutes on
-// the secondary rate limit, like nodejs-review-queue's gh_retry, but keeps
-// stdout on failure (gh api graphql prints the response and exits 1 when it
-// has errors).
-function ghRun(...args: string[]): RunResult {
+// One gh call through the serializing shim. Backs off on the secondary rate
+// limit (GH_RETRY_SLEEP, then twice that, up to five tries) and retries the
+// same call. Keeps stdout on failure: gh api graphql prints the response and
+// exits 1 when it has errors, and gh api -i prints the status line.
+export function ghRaw(...args: string[]): RunResult {
   for (let attempt = 1; ; attempt++) {
     const r = run(["gh", ...args], { env: ENV });
     if (r.status === 0 || !r.stderr.toLowerCase().includes("secondary rate limit") || attempt === 6) return r;
@@ -28,7 +28,7 @@ function ghRun(...args: string[]): RunResult {
 
 // gh's stdout. Throws CommandError when it fails.
 export function gh(...args: string[]): string {
-  const r = ghRun(...args);
+  const r = ghRaw(...args);
   if (r.status !== 0) throw new CommandError(`gh ${args.slice(0, 3).join(" ")}: ${stderrTail(r)}`);
   return r.stdout;
 }
@@ -47,7 +47,7 @@ export function graphql<T>(query: string): T {
   writeText(qf, query);
   let r: RunResult;
   try {
-    r = ghRun("api", "graphql", "-F", `query=@${qf}`);
+    r = ghRaw("api", "graphql", "-F", `query=@${qf}`);
   } finally {
     fs.rmSync(qf, { force: true });
   }

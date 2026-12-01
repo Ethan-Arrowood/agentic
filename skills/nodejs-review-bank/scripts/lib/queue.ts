@@ -4,13 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   BANK_TARGET, CACHE, CQ_CI_MAX_AGE_MINUTES, CQ_CI_PER_TICK, DORMANT_HOURS, ENV, NAME, NC, OWNER, REFRESH_MAX_HOURS,
-  REFRESH_MINUTES, REFRESH_RETRY_HOURS, REFRESH_RETRY_MAX_HOURS, RQ,
+  REFRESH_MINUTES, REFRESH_RETRY_HOURS, REFRESH_RETRY_MAX_HOURS,
 } from "./config.ts";
 import {
   ACTIVE, type Entry, LANE_OF_BUCKET, LANES, actedHead, entries, hasValue, isUserDisposition, rankKey,
 } from "./entry.ts";
 import { graphql, me } from "./github.ts";
 import { describeWait, wakeConditions } from "./holds.ts";
+import { buildQueue, rereviewTsv } from "./routing.ts";
 import {
   CommandError, DAY, HOUR, MINUTE, clip, iso, lines, now, parseIso, readCacheJson, readText, readTsv, run, sleep, sortBy,
   writeAtomic, writeCacheJson, writeText,
@@ -49,28 +50,27 @@ type CiResult = { head: string; line: string; at: string; ok: boolean };
 // cache/queue-attempt.json: the last team queue refresh.
 type QueueAttempt = { at: string; failures: number; error?: string };
 
-// Team-routed queue via build-queue.sh. On INCOMPLETE, keep the old rows
+// The team queue (routing.ts's buildQueue). On INCOMPLETE, keep the old rows
 // and add the new ones, so a partial run never shrinks the queue. The rows
 // are kept even when the metadata fetch fails, and the tick goes on. The
 // stamp is written only after both succeed. Every attempt is recorded in
 // queue-attempt.json, so a failure backs off instead of retrying (and
 // spending about 20 minutes of searches) on every tick.
 export function refreshQueue(): string {
-  const r = run(["zsh", path.join(RQ, "build-queue.sh")], { env: ENV });
-  writeText(path.join(CACHE, "queue.log"), r.stderr);
-  let rows = new Map<string, string>();
-  for (const l of lines(r.stdout)) if (l.trim()) rows.set(l.split("\t")[0], l);
+  const q = buildQueue();
+  writeText(path.join(CACHE, "queue.log"), q.log.map((l) => `${l}\n`).join(""));
+  let rows = new Map<string, string>(q.rows.map((l) => [l.split("\t")[0], l]));
   let status: string;
-  if (r.status !== 0) {
+  if (q.failed.length) {
     const old = new Map(readTsv("queue.tsv").map((row) => [row[0], row.join("\t")]));
     for (const [k, v] of rows) old.set(k, v);
     rows = old;
-    status = `INCOMPLETE (${lines(r.stderr.trim()).at(-1) ?? "?"}); kept previous rows`;
+    status = `INCOMPLETE (failed calls: ${clip(q.failed.join(" "), 120)}); kept previous rows`;
   } else {
     status = `${rows.size} PRs`;
   }
   writeAtomic(path.join(CACHE, "queue.tsv"), [...rows.values()].map((l) => `${l}\n`).join(""));
-  let ok = r.status === 0;
+  let ok = !q.failed.length;
   try {
     fetchMeta([...rows.keys()]);
   } catch (err) {
@@ -182,10 +182,15 @@ function fetchMeta(prs: string[]): void {
 }
 
 export function refreshRereview(): string {
-  const r = run(["python3", path.join(RQ, "rereview.py"), "--tsv"], { env: ENV });
-  if (r.status !== 0) return `FAILED (${clip(lines(r.stderr.trim()).at(-1) ?? "?", 120)}); kept previous rows`;
-  writeAtomic(path.join(CACHE, "rereview.tsv"), r.stdout);
-  return `${lines(r.stdout).length} reviewed PRs`;
+  let tsv: string;
+  try {
+    tsv = rereviewTsv();
+  } catch (err) {
+    if (!(err instanceof CommandError)) throw err;
+    return `FAILED (${clip(err.message, 120)}); kept previous rows`;
+  }
+  writeAtomic(path.join(CACHE, "rereview.tsv"), tsv);
+  return `${lines(tsv).length} reviewed PRs`;
 }
 
 export function readCi(): Partial<Record<string, CiResult>> {
@@ -255,7 +260,7 @@ function isSkip(title: string, paths: string[]): boolean {
 // All candidates with their lane, newest update first within a lane.
 export function rankedCandidates(): Candidate[] {
   const meta = readCacheJson<Record<string, CandidateMeta>>("candidates.json");
-  // rereview.py --tsv: bucket, PR, my last review's state and commit, the
+  // rereview.tsv (routing.ts): bucket, PR, my last review's state and commit, the
   // head I last reviewed, head, approvals, mergeable, updated, and
   // optionally created and labels.
   const rereview = new Map(readTsv("rereview.tsv").map((r) => [r[1], r]));

@@ -1,10 +1,10 @@
 ---
 name: nodejs-review-bank
-description: Continuously running companion to nodejs-review-queue that keeps a bank of prepared, verified nodejs/node reviews on disk, so the user can sit down and work through them one at a time. A loop of ticks refreshes the team queue and re-review lane, prunes landed or already-reviewed PRs, prepares each new review in its own headless agent session (with parallel build slots), and reads the user's dispositions back from GitHub. Never posts to GitHub. Use when the user wants a review bank, wants node reviews prepared in the background, or says they're ready to work through prepared node reviews.
+description: Keeps a bank of prepared, verified nodejs/node reviews on disk, so the user can sit down and work through them one at a time. A loop of ticks refreshes the team queue and re-review lane, prunes landed or already-reviewed PRs, prepares each new review in its own headless agent session (with parallel build slots), and reads the user's dispositions back from GitHub. Never posts to GitHub. Use when the user wants a review bank, wants node reviews prepared in the background, or says they're ready to work through prepared node reviews.
 metadata:
   author: Ethan Arrowood
   tags: nodejs, github, code-review, pull-requests, workflow, background
-  version: 0.3.0
+  version: 0.4.0
 allowed-tools:
   - Bash
   - Read
@@ -16,17 +16,16 @@ allowed-tools:
 
 Keep a bank of prepared `nodejs/node` reviews ready, so the user works through them one at a time instead of waiting for each to be prepared. The bank lives on disk and survives context resets and restarts.
 
-This skill builds on two others, which must be installed alongside it:
+What to review, how to review it, the summary format, and every hard rule are in [references/review.md](references/review.md). This file covers when and how reviews are prepared, kept, and presented.
 
-- `nodejs-review-queue`: what to review, how to review it, the summary format, and every hard rule. This skill changes when reviews are prepared, not how.
-- `nodejs-contribute`: building, running, CI status, and label policy.
+This skill builds on `nodejs-contribute` (building, running, CI status, and label policy), which must be installed alongside it.
 
 ## Hard rules
 
-1. **All of `nodejs-review-queue`'s *Hard rules* apply.** Read-only on GitHub (never post, label, review, or react). The user writes all review text, following [Human Voice](https://ai-policy.dev/policies/human-voice/1.0.0). One PR action at a time. Full upstream URLs for every PR.
+1. **All of the [review hard rules](references/review.md#hard-rules) apply.** Read-only on GitHub (never post, label, review, or react). The user writes all review text, following [Human Voice](https://ai-policy.dev/policies/human-voice/1.0.0). One PR action at a time. Full upstream URLs for every PR.
 2. **Never bank an unverified finding as verified.** A preparing session's draft is a lead, not a result. A fresh verifier session checks it before it's banked. See [Verify](#4-verify).
 3. **One agent per slot.** Only a session holding a slot builds, checks out, or runs anything. See [Slots](#slots).
-4. **`gh` stays serial across all agents.** Only `bank.ts` calls `gh`, through a lock (`scripts/bin/gh`) with backoff on the secondary rate limit. It runs `git node metadata`, which calls GitHub itself, under the same lock. Review sessions read the dossier and can't call `gh`. GitHub's secondary rate limit trips on concurrent calls (see `nodejs-review-queue`'s *GitHub rate limits*).
+4. **`gh` stays serial across all agents.** Only `bank.ts` calls `gh`, through a lock (`scripts/bin/gh`) with backoff on the secondary rate limit. It runs `git node metadata`, which calls GitHub itself, under the same lock. Review sessions read the dossier and can't call `gh`. GitHub's secondary rate limit trips on concurrent calls (see [GitHub rate limits](references/review.md#github-rate-limits)).
 5. **CI status only from the dossier**, never `gh pr checks`: Jenkins from `ci-status.sh` (`ci.txt`), GitHub Actions from `gates.json`.
 6. **The orchestrator doesn't read dossiers or drafts.** `bank.ts session` runs the preparing and verifying sessions and banks the result. The orchestrating chat reads `bank.ts` output and presents banked summaries, so its context lasts.
 
@@ -58,7 +57,7 @@ Entry front matter: `pr`, `url`, `title`, `author`, `lane`, `state`, `head` (SHA
 | `waiting` | Held until others review it, the author comments, a push, the landing gates, or a time. A [deferred](#defer) PR waits here too. See [Holds](#holds). |
 | `done` | The user acted, or the PR closed (`landed <sha>` when it has a "Landed in" comment), merged, became a draft, was deleted (`not-found`), or got `commit-queue` |
 
-**Lanes**, in priority order: `screen` (PRs that failed the [automation screen](#automation-screen) or were unclear; quick, and handled by the user), `rereview-asap`, `rereview`, `cq`, `fresh` (one of the user's teams unchecked), `fresh-checked`, `skip` (the *Subsystem skip list*: inspector and diagnostics_channel). The first three are `rereview.py`'s RE-REVIEW-ASAP, RE-REVIEW, and CQ-CANDIDATE buckets. Within a lane, the most recently updated PR comes first.
+**Lanes**, in priority order: `screen` (PRs that failed the [automation screen](#automation-screen) or were unclear; quick, and handled by the user), `rereview-asap`, `rereview`, `cq`, `fresh` (one of the user's teams unchecked), `fresh-checked`, `skip` (the [subsystem skip list](references/review.md#subsystem-skip-list): inspector and diagnostics_channel). The first three are the [re-review lane](references/review.md#how-nodejs-routes-reviews)'s RE-REVIEW-ASAP, RE-REVIEW, and CQ-CANDIDATE buckets. Within a lane, the most recently updated PR comes first.
 
 `bank.ts list` prints the bank by priority. `bank.ts show <pr>` prints one entry.
 
@@ -143,10 +142,10 @@ scripts/bank.ts tick
 
 It takes a lock, so overlapping ticks exit early. Then it:
 
-- Reruns `nodejs-review-queue`'s `build-queue.sh` when the cached team queue is over `REFRESH_MINUTES` (120) old, or with `--refresh`. On 2026-11-17 that took 15 minutes (432 candidates, 99 relevant). On `INCOMPLETE`, it keeps the previous rows and adds the new ones. If the candidate metadata fetch fails, it keeps the new rows, reports it, and goes on with the tick.
+- Rebuilds the [team queue](references/review.md#how-nodejs-routes-reviews) when the cached one is over `REFRESH_MINUTES` (120) old, or with `--refresh`. On 2026-11-17 that took 15 minutes (432 candidates, 99 relevant). It searches each of `MY_TEAMS`' mentions a page at a time, `SEARCH_SLEEP` (30) seconds apart, then reads each candidate's bot comment. On `INCOMPLETE` (a failed search or comment read), it keeps the previous rows and adds the new ones. If the candidate metadata fetch fails, it keeps the new rows, reports it, and goes on with the tick.
   - **Dormant:** it skips the refresh while the bank is full (no room for new candidates) or the user hasn't been active for `DORMANT_HOURS` (4), but refreshes at least every `REFRESH_MAX_HOURS` (6). Activity is any `sync`, `present`, `prefetch`, `put`, `set`, `hold`, or `unhold`, or an action of the user's that a sync read back. The `team queue:` line says when it skipped and why.
   - **Failed refreshes back off:** an `INCOMPLETE` run or a failed metadata fetch is recorded in `cache/queue-attempt.json`, and the next try waits 2, then 4, then 8 hours (`REFRESH_RETRY_HOURS`, `REFRESH_RETRY_MAX_HOURS`). The `team queue:` line shows the failure count, the error, and the next try. `--refresh` forces one anyway.
-- Reruns `rereview.py --tsv` every tick (one search and a few GraphQL calls).
+- Rebuilds the re-review lane every tick (one search and a few GraphQL calls).
 - Syncs every open entry in one GraphQL batch: drops PRs that merged, closed, or became drafts, and PRs by the user. In nodejs, closed usually means landed (`nodejs-contribute`, *Landing*). Marks an entry `stale` when its head moved since preparation. Reads back the user's reviews, label changes, and comments since the entry was created, records them as the `disposition`, and marks the entry `done`, or `waiting` after an approval at a head that can't land yet. It checks each `waiting` entry's wake conditions (see [Holds](#holds)). A `cq` entry is also done once anyone adds the `commit-queue` label itself (not `commit-queue-squash`, `-rebase`, or `-failed`). Each entry is re-read under its lock before it's saved, so a `put`, `present`, or `set` made during the query isn't lost. An entry prefetched again during the query is left for the next sync.
 - Checks CI with `ci-status.sh` for up to 5 `cq` candidates (with no open entry, or held on `ci`) whose result is missing, for another head, or over 30 minutes old, oldest result first. A result counts for the head `ci-status.sh` reports.
 - Keeps the slots on the latest nightly image (see [Slot images](#slot-images)).
@@ -212,7 +211,7 @@ When a slot frees up, acquire it for the oldest `needs-run` entry and run `bank.
 
 ### Summary format
 
-`nodejs-review-queue`'s step 2 structured summary (*What it does*, *Assessment*, *Findings*, *Missing classification labels*, *Recommended actions*), plus four sections. Use a `##` title and `###` sections. `put` finds *Needs a run* at any heading level.
+The [review summary](references/review.md#summary-format) (*What it does*, *Assessment*, *Findings*, *Missing classification labels*, *Recommended actions*), plus four sections. Use a `##` title and `###` sections. `put` finds *Needs a run* at any heading level.
 
 ```markdown
 ### Verification
@@ -238,7 +237,7 @@ Sessions run with tight permissions (see [Per-tool settings](#per-tool-settings)
 
 ## Reading the discussion
 
-`bank.ts prefetch` writes `discussion.json` with `nodejs-review-queue`'s `discussion.sh --json <pr>`, which reads comments, reviews, and inline threads through GraphQL. `gh pr view --json comments,reviews` and the REST endpoints lack the minimized fields, so never read discussion from them. The filter:
+`bank.ts prefetch` writes `discussion.json`, the PR's comments, reviews, and inline threads, read through GraphQL. `bank.ts discussion <pr>` prints the same JSON. `gh pr view --json comments,reviews` and the REST endpoints lack the minimized fields, so never read discussion from them. The filter:
 
 - Content hidden as spam, abuse, low-quality, or off-topic is dropped entirely: don't credit it, and don't treat its points as already raised.
 - Content hidden as outdated, duplicate, or resolved stays with `status: resolved-context`.
@@ -305,7 +304,7 @@ Run recipes, from the slot's checkout:
 
 ## Automation screen
 
-Node.js's [AI use policy](https://github.com/nodejs/node/blob/HEAD/doc/contributing/ai-guidelines.md) allows AI help, but automated tooling must not open PRs without approval, and a contributor who used AI should disclose it. `nodejs-review-queue`'s step 2 has the rules. The user reviews honest, policy-following PRs and handles the rest by hand, so prefetch screens every PR before an agent is spent:
+Node.js's [AI use policy](https://github.com/nodejs/node/blob/HEAD/doc/contributing/ai-guidelines.md) allows AI help, but automated tooling must not open PRs without approval, and a contributor who used AI should disclose it. [references/review.md](references/review.md#automation-screen) has the rules. The user reviews honest, policy-following PRs and handles the rest by hand, so prefetch screens every PR before an agent is spent:
 
 | Result | When | What happens |
 |--------|------|--------------|
@@ -333,13 +332,13 @@ When the user says they're ready ("next review", "show me the bank"):
 1. Run `bank.ts sync`, then `bank.ts present`. It marks the top `ready` entry (or `needs-run` if none are ready) as presented and prints it. Snoozed entries wait. Present the summary, with the PR's full URL, and the entry's `session:` line. A `screen` entry comes first: present its signals and the comment outline, not a review.
    - If the summary isn't enough (they want to request changes, or have questions), run `bank.ts session open <pr>` and give the user its `remote:` link. The review's own session runs in the background with Remote Control, so they can use it from the Claude app or claude.ai, or with `claude attach <id>` on this machine. It has the whole transcript. Don't reread the dossier or the diff in this chat to answer for it.
    - When they're done with it, run `bank.ts session close <pr>`. While a session is open, `session start` and `resume` refuse to touch it (exit 3).
-2. Stop and wait, exactly as `nodejs-review-queue`'s *Stop and wait*. Outlines and proofreading follow that skill's step 2.
+2. [Stop and wait](references/review.md#stop-and-wait). Outlines and proofreading follow the [summary format](references/review.md#summary-format)'s *Review outline*.
 3. When the user says they're done with it, run `bank.ts sync <pr>`. If it finds their action, the entry is done. Report the recorded disposition and present the next one.
 4. If GitHub shows no action yet, say so and ask: they may not have submitted, or chose to skip. Record their answer: `bank.ts set <pr> state=done disposition=skipped`, `bank.ts set <pr> state=ready snooze_until=<ISO time>` for later, `bank.ts hold <pr> [--until-reviews N] [--until-author] [note]` to wait for others (see [Holds](#holds)), or `bank.ts defer <pr> <reason>` when it isn't worth their time yet (see [Defer](#defer)).
 
 The loop keeps running meanwhile. While an entry is presented, a tick reports in one line at most, and never presents.
 
-On request, give the session roll-up from `bank.ts list --all`, grouped by disposition, as in `nodejs-review-queue`'s step 4.
+On request, give the session roll-up from `bank.ts list --all`, grouped by disposition, as in [Session roll-up](references/review.md#session-roll-up).
 
 ## Per-tool settings
 

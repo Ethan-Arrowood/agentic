@@ -141,7 +141,13 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
       // Keep the earlier review for reference; the new one starts clean.
       writeText(path.join(ARCHIVE, `${pr}-${e.head.slice(0, 12)}.md`), readText(entryPath(pr)));
     }
-    if (restart) e = newEntry(pr, { created_at: iso(now()), disposition: "-", my_teams: e?.my_teams ?? "-" });
+    if (restart) {
+      // The review session carries over, so a re-review can resume it.
+      e = newEntry(pr, {
+        created_at: iso(now()), disposition: "-", my_teams: e?.my_teams ?? "-",
+        session: e?.session ?? "-", session_cwd: e?.session_cwd ?? "-",
+      });
+    }
     Object.assign(e!, {
       url: `https://github.com/${REPO}/pull/${pr}`, title: info.title, author: info.author?.login || "ghost",
       state: "preparing", head, pr_head: head, updated_at: info.updatedAt, lease: iso(now()), lane,

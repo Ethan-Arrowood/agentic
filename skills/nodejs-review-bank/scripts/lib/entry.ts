@@ -1,7 +1,8 @@
 // Bank entries: prs/<pr>.md, front matter then the prepared review.
 import fs from "node:fs";
 import path from "node:path";
-import { DOSSIER, PRS } from "./config.ts";
+import { DOSSIER, LOCKS, PRS } from "./config.ts";
+import { running } from "./lock.ts";
 import { die, git, iso, lines, now, parseIso, readText, removeTree, splitOnce, writeAtomic } from "./util.ts";
 
 // screen: PRs that failed the automation screen or were unclear. The user
@@ -19,7 +20,7 @@ const USER_DISPOSITIONS = ["approved", "changes-requested", "commented", "labele
 const FIELDS = ["pr", "url", "title", "author", "lane", "state", "head", "pr_head", "acted_head", "created_at",
   "prepared_at", "presented_at", "updated_at", "my_teams", "rereview_from",
   "needs_run", "disposition", "disposition_at", "snooze_until", "lease", "note",
-  "wait_since", "wait_for", "screen"] as const;
+  "wait_since", "wait_for", "screen", "session", "session_cwd", "verifier", "session_archived"] as const;
 type Field = (typeof FIELDS)[number];
 
 // Every field is a string, "-" when unset. The body is the prepared review.
@@ -105,12 +106,34 @@ export function finish(e: Entry, disposition: string, when: string | null = null
   e.disposition_at = when || iso(now());
   e.lease = "-";
   if (!hasValue(e.acted_head)) e.acted_head = e.head;
+  if (hasValue(e.session) && !hasValue(e.session_archived)) e.session_archived = e.disposition_at;
   save(e);
   dropInputs(e.pr);
 }
 
-// Remove an entry's dossier and fetched ref.
+// Remove an entry's dossier and fetched ref, and stop its running session:
+// it would only work on inputs that are gone.
 export function dropInputs(pr: string): void {
+  stopSession(pr);
   removeTree(path.join(DOSSIER, pr));
   git(["update-ref", "-d", `refs/review-bank/${pr}`], { check: false });
+}
+
+// The pid file of a running review session's agent.
+export function sessionPidFile(pr: string): string {
+  return path.join(LOCKS, `session-${pr}.pid`);
+}
+
+// Stop the agent of a review session running for pr, if any. Only while the
+// session's lock is held, so a pid file left by a crash can't name a process
+// that reused the pid.
+export function stopSession(pr: string): boolean {
+  if (!fs.existsSync(sessionPidFile(pr)) || !running(`session-${pr}`)) return false;
+  try {
+    const pid = Number(fs.readFileSync(sessionPidFile(pr), "utf8").trim());
+    if (pid > 0) process.kill(pid, "SIGTERM");
+    return pid > 0;
+  } catch {
+    return false;
+  }
 }

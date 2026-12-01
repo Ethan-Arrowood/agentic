@@ -31,7 +31,7 @@ const NC_REAL = realpath(path.resolve(SCRIPTS, "../../nodejs-contribute/scripts"
 const FIELDS = ["pr", "url", "title", "author", "lane", "state", "head", "pr_head", "acted_head", "created_at",
   "prepared_at", "presented_at", "updated_at", "my_teams", "rereview_from",
   "needs_run", "disposition", "disposition_at", "snooze_until", "lease", "note",
-  "wait_since", "wait_for", "screen"];
+  "wait_since", "wait_for", "screen", "session", "session_cwd", "verifier", "session_archived"];
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
@@ -288,6 +288,8 @@ class BankTest {
     writeText(path.join(this.nc, "ci-status.sh"),
       '#!/bin/zsh\necho "#$1: ${FAKE_CI:-CI=SUCCESS  job=1  HEAD-MATCH}  [head ${FAKE_CI_HEAD:-aaaaaaaaaaaa}]"\n');
     fs.copyFileSync(path.join(HERE, "fake_devc.py"), path.join(this.nc, "devc.sh"));
+    fs.copyFileSync(path.join(HERE, "fake_claude.py"), path.join(fakebin, "claude"));
+    fs.chmodSync(path.join(fakebin, "claude"), 0o755);
     for (const p of [path.join(this.rq, "build-queue.sh"), path.join(this.nc, "ci-status.sh"), path.join(this.nc, "devc.sh")]) {
       fs.chmodSync(p, 0o755);
     }
@@ -298,11 +300,13 @@ class BankTest {
       PATH: `${fakebin}:${process.env.PATH}`, ME: "me", GH_MIN_GAP: "0",
       GH_RETRY_SLEEP: "0", RQ_SCRIPTS: this.rq, NC_SCRIPTS: this.nc,
       NODE_CLONE: path.join(this.tmp, "clone"), REFRESH_MINUTES: "100000",
+      SESSION_CMD: path.join(fakebin, "claude"), FAKE_CLAUDE_DIR: this.fake, CLAUDE_CONFIG_DIR: path.join(this.tmp, "claude"),
       // Off by default here: most tests run several ticks in a row.
       TICK_BACKOFF_MAX_MINUTES: "0",
     };
     // NODE_TEST_CONTEXT is set by node --test, not by the user; keep it from the CLI.
-    for (const k of ["TERMINFO", "BANK_TARGET", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT"]) delete this.env[k];
+    for (const k of ["TERMINFO", "BANK_TARGET", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
+      "SESSION_MODEL", "SESSION_TOOLS", "SESSION_MAX_TOKENS", "SESSION_TIMEOUT_MINUTES"]) delete this.env[k];
     this.rules([]);
   }
 
@@ -1850,5 +1854,237 @@ describe("bank", { concurrency: 1 }, () => {
       assert.equal(b.tickState().next_due, null, String(cmd));
       assertIn("at", JSON.parse(readText(path.join(b.bank, "cache", "activity.json"))));
     });
+  });
+});
+
+describe("sessions", { concurrency: 1 }, () => {
+  let b: BankTest;
+  beforeEach(() => { b = new BankTest(); });
+  afterEach(() => { b.cleanup(); });
+
+  const DRAFT = "## Draft\n### Findings\n- lib/net.js:1 a bug\n";
+  const SUMMARY = "## Summary\n### Findings\n- lib/net.js:1 a bug, confirmed\n### Needs a run\n- None\n";
+
+  function turns(t: Obj): void {
+    writeText(path.join(b.fake, "turns.json"), JSON.stringify(t));
+  }
+
+  function claudeCalls(): Obj[] {
+    const p = path.join(b.fake, "calls.log");
+    return exists(p) ? splitlines(readText(p)).map((l) => JSON.parse(l)) : [];
+  }
+
+  function opt(argv: string[], flag: string): string | undefined {
+    const i = argv.indexOf(flag);
+    return i < 0 ? undefined : argv[i + 1];
+  }
+
+  // A prefetched entry: preparing, with a dossier.
+  function preparing(fields: Obj = {}): void {
+    b.writeEntry(5, { state: "preparing", lease: ago({ minutes: 1 }), ...fields });
+    fs.mkdirSync(path.join(b.bank, "dossier", "5"), { recursive: true });
+  }
+
+  test("start prepares, verifies in a fresh session, and banks", () => {
+    preparing();
+    turns({ prepare: [{ write: { "draft.md": DRAFT } }], verify: [{ write: { "summary.md": SUMMARY }, result: "SUMMARY" }] });
+    const out = b.runBank(["session", "start", "5"]).stdout;
+    assertIn("BANKED #5 ready", out);
+    const e = b.entry(5);
+    assert.equal(e.state, "ready");
+    assertIn("confirmed", e.body);
+    const calls = claudeCalls();
+    assert.deepEqual(calls.map((c) => c.role), ["prepare", "verify"]);
+    const [prep, ver] = calls;
+    assert.equal(e.session, `claude:${opt(prep.argv, "--session-id")}`);
+    assert.equal(e.verifier, `claude:${opt(ver.argv, "--session-id")}`);
+    assert.notEqual(e.session, e.verifier);
+    assert.equal(e.session_cwd, path.join(b.bank, "sessions"));
+    assert.equal(fs.realpathSync(prep.cwd), fs.realpathSync(e.session_cwd));
+    assertIn(path.join(b.bank, "dossier", "5"), prep.prompt);
+    assertIn(A, prep.prompt);
+    assertIn("DRAFT", prep.prompt);
+    assertIn("draft.md", ver.prompt);
+    for (const c of calls) {
+      assert.equal(opt(c.argv, "--permission-mode"), "dontAsk");
+      assertIn("Bash(gh:*)", opt(c.argv, "--disallowedTools")!);
+      assertNotIn("Bash(gh", opt(c.argv, "--allowedTools")!);
+    }
+    assertIn(`claude --resume ${opt(prep.argv, "--session-id")}`, b.runBank(["show", "5"]).stdout);
+  });
+
+  test("a summary with runs left is needs-run, and resume continues the same session", () => {
+    preparing();
+    turns({ prepare: [{ write: { "draft.md": DRAFT } }],
+      verify: [{ write: { "summary.md": "## S\n### Needs a run\n- test/parallel/test-x.js: fails on main\n" } },
+        { write: { "summary.md": SUMMARY } }],
+      resume: [{ write: { "draft.md": DRAFT } }] });
+    b.runBank(["session", "start", "5"]);
+    assert.equal(b.entry(5).state, "needs-run");
+    const id = b.entry(5).session.slice("claude:".length);
+    const out = b.runBank(["session", "resume", "5", "the", "user", "asked", "about", "arm64"]).stdout;
+    assertIn("BANKED #5 ready", out);
+    const resume = claudeCalls()[2];
+    assert.equal(resume.role, "resume");
+    assert.equal(opt(resume.argv, "--resume"), id);
+    assertIn("the user asked about arm64", resume.prompt);
+    assert.equal(claudeCalls()[3].role, "verify");
+  });
+
+  test("resume with a slot refuses a slot held for another pr", () => {
+    preparing({ session: "claude:x", session_cwd: path.join(b.bank, "sessions") });
+    b.makeSlots("1");
+    fs.mkdirSync(path.join(b.bank, "locks", "slot-1"), { recursive: true });
+    const p = b.runBank(["session", "resume", "5", "--slot", "1"], { check: false });
+    assert.equal(p.returncode, 2, p.stdout + p.stderr);
+    assertIn("not held for #5", p.stderr);
+    assert.equal(claudeCalls().length, 0);
+  });
+
+  test("a confirmed defer holds the entry without a verifier", () => {
+    preparing();
+    turns({ prepare: [{ result: "DEFER: mcollina asked for a benchmark, no reply" }], "check-defer": [{ result: "CONFIRMED" }] });
+    const out = b.runBank(["session", "start", "5"]).stdout;
+    assertIn("DEFER #5: mcollina asked for a benchmark, no reply", out);
+    const e = b.entry(5);
+    assert.equal(e.state, "waiting");
+    assertIn("defer:", e.note);
+    assert.deepEqual(claudeCalls().map((c) => c.role), ["prepare", "check-defer"]);
+  });
+
+  test("a rejected defer goes back to the preparing session once", () => {
+    preparing();
+    turns({ prepare: [{ result: "DEFER: waiting on the author" }, { write: { "draft.md": DRAFT } }],
+      "check-defer": [{ result: "REJECTED: the author replied yesterday" }],
+      verify: [{ write: { "summary.md": SUMMARY } }] });
+    const out = b.runBank(["session", "start", "5"]).stdout;
+    assertIn("BANKED #5 ready", out);
+    const calls = claudeCalls();
+    assert.deepEqual(calls.map((c) => c.role), ["prepare", "check-defer", "prepare", "verify"]);
+    assert.equal(opt(calls[2].argv, "--resume"), opt(calls[0].argv, "--session-id"));
+    assertIn("the author replied yesterday", calls[2].prompt);
+  });
+
+  test("a failed session leaves the entry preparing", () => {
+    preparing();
+    turns({ prepare: [{ rc: 1, is_error: true, result: "API error" }] });
+    const p = b.runBank(["session", "start", "5"], { check: false });
+    assert.equal(p.returncode, 1, p.stdout + p.stderr);
+    assertIn("API error", p.stderr);
+    assert.equal(b.entry(5).state, "preparing");
+    assertIn("\tfailed\t", readText(path.join(b.bank, "cache", "sessions.tsv")));
+  });
+
+  test("no draft is a failure, not a banked review", () => {
+    preparing();
+    turns({ prepare: [{ result: "I could not finish" }] });
+    const p = b.runBank(["session", "start", "5"], { check: false });
+    assert.equal(p.returncode, 1);
+    assertIn("wrote no draft.md", p.stderr);
+    assert.equal(b.entry(5).state, "preparing");
+  });
+
+  test("start refuses an entry that is not preparing", () => {
+    b.writeEntry(5, { state: "ready" });
+    const p = b.runBank(["session", "start", "5"], { check: false });
+    assert.equal(p.returncode, 5);
+    assert.equal(claudeCalls().length, 0);
+  });
+
+  test("a re-review resumes the earlier session, unless it grew too long", async () => {
+    const cwd = path.join(b.bank, "sessions");
+    const cases = [{ context: "1000", resumed: true }, { context: "900000", resumed: false }];
+    await subTests(cases, (c) => `context=${c.context}`, (c) => {
+      fs.rmSync(path.join(b.fake, "calls.log"), { force: true });
+      fs.rmSync(path.join(b.bank, "cache", "sessions.tsv"), { force: true });
+      // The earlier, done entry's session, with its transcript and its last context size.
+      fs.mkdirSync(path.join(b.bank, "archive"), { recursive: true });
+      writeText(path.join(b.bank, "archive", "5-aaaaaaaaaaaa.md"), "## Earlier review\n");
+      preparing({ lane: "rereview", rereview_from: A, session: "claude:old", session_cwd: cwd });
+      fs.mkdirSync(path.join(b.bank, "sessions"), { recursive: true });
+      const tdir = path.join(b.tmp, "claude", "projects", fs.realpathSync(cwd).replace(/[^A-Za-z0-9]/g, "-"));
+      fs.mkdirSync(tdir, { recursive: true });
+      writeText(path.join(tdir, "old.jsonl"), "{}\n");
+      b.cache("sessions.tsv", "at\tpr\trole\tsession\tstatus\tseconds\tcost_usd\tturns\tcontext\n"
+        + `${ago({ days: 1 })}\t5\tverify\tclaude:old\tok\t1\t0\t1\t${c.context}\n`);
+      turns({ prepare: [{ write: { "draft.md": DRAFT } }], verify: [{ write: { "summary.md": SUMMARY } }] });
+      b.runBank(["session", "start", "5"]);
+      const prep = claudeCalls()[0];
+      if (c.resumed) {
+        assert.equal(opt(prep.argv, "--resume"), "old");
+        assertIn("is back for review", prep.prompt);
+        assert.equal(b.entry(5).session, "claude:old");
+      } else {
+        assert.equal(opt(prep.argv, "--resume"), undefined);
+        assertNotIn("claude:old", b.entry(5).session);
+      }
+      assertIn("5-aaaaaaaaaaaa.md", prep.prompt);
+    });
+  });
+
+  test("a resume with a lost transcript starts fresh", () => {
+    preparing({ session: "claude:lost", session_cwd: path.join(b.bank, "sessions") });
+    turns({ prepare: [{ write: { "draft.md": DRAFT } }], verify: [{ write: { "summary.md": SUMMARY } }] });
+    b.runBank(["session", "start", "5"]);
+    const prep = claudeCalls()[0];
+    assert.equal(opt(prep.argv, "--resume"), undefined);
+    assert.equal(b.entry(5).session, `claude:${opt(prep.argv, "--session-id")}`);
+  });
+
+  test("prefetch carries the session over to the new entry", () => {
+    const head = b.makeClone();
+    b.cache("release-lines.txt", "active release lines: v22 v24 v26\n");
+    b.rules(b.prefetchRules(head));
+    b.writeEntry(5, { state: "done", disposition: "approved", session: "claude:old", session_cwd: "/x",
+      session_archived: ago({ hours: 1 }) }, "## Earlier\n");
+    b.runBank(["prefetch", "5"]);
+    const e = b.entry(5);
+    assert.equal(e.state, "preparing");
+    assert.equal(e.session, "claude:old");
+    assert.equal(e.session_cwd, "/x");
+    assert.equal(e.session_archived, "-");
+  });
+
+  test("a done entry archives its session and keeps the transcript", () => {
+    b.writeEntry(5, { state: "ready", session: "claude:abc", session_cwd: path.join(b.bank, "sessions") });
+    b.runBank(["set", "5", "state=done", "disposition=skipped"]);
+    assert.notEqual(b.entry(5).session_archived, "-");
+    assertIn("(archived", b.runBank(["show", "5"]).stdout);
+  });
+
+  test("archive --delete removes the transcripts", () => {
+    const cwd = path.join(b.bank, "sessions");
+    fs.mkdirSync(cwd, { recursive: true });
+    const tdir = path.join(b.tmp, "claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+    fs.mkdirSync(tdir, { recursive: true });
+    for (const id of ["p", "v"]) writeText(path.join(tdir, `${id}.jsonl`), "{}\n");
+    b.writeEntry(5, { state: "ready", session: "claude:p", verifier: "claude:v", session_cwd: cwd });
+    assertIn("2 transcript(s) deleted", b.runBank(["session", "archive", "5", "--delete"]).stdout);
+    assert.ok(!exists(path.join(tdir, "p.jsonl")));
+    assert.notEqual(b.entry(5).session_archived, "-");
+  });
+
+  test("a hold stops a running session and nothing is banked", async () => {
+    preparing();
+    turns({ prepare: [{ sleep: 20, write: { "draft.md": DRAFT } }], verify: [{ write: { "summary.md": SUMMARY } }] });
+    const p = b.popenBank(["session", "start", "5"]);
+    const pid = path.join(b.bank, "locks", "session-5.pid");
+    for (let i = 0; i < 100 && !exists(pid); i++) await sleep(100);
+    assert.ok(exists(pid), "the session never started");
+    b.runBank(["hold", "5", "--until-reviews", "1"]);
+    const r = await p.communicate(15);
+    assert.equal(r.returncode, 5, r.stdout + r.stderr);
+    assertIn("#5 is now waiting", r.stderr);
+    assert.equal(b.entry(5).state, "waiting");
+    assert.deepEqual(claudeCalls().map((c) => c.role), ["prepare"]);
+  });
+
+  test("cost sums the session log", () => {
+    b.cache("sessions.tsv", "at\tpr\trole\tsession\tstatus\tseconds\tcost_usd\tturns\tcontext\n"
+      + `${ago({ hours: 1 })}\t5\tprepare\tclaude:a\tok\t100\t1.5000\t3\t10\n`
+      + `${ago({ hours: 1 })}\t5\tverify\tclaude:b\tok\t50\t0.5000\t3\t10\n`
+      + `${ago({ days: 30 })}\t6\tprepare\tclaude:c\tok\t100\t9.0000\t3\t10\n`);
+    const out = b.runBank(["session", "cost"]).stdout;
+    assertIn("2 runs for 1 PRs, $2.00, $2.00 per PR", out);
   });
 });

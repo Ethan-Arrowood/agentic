@@ -1,6 +1,6 @@
 // The user's commands: list, show, present, put, set, hold, defer, unhold.
 import path from "node:path";
-import { BANK_TARGET, DEFER_DAYS, DOSSIER, REPO } from "./config.ts";
+import { BANK_TARGET, DEFER_DAYS, DOSSIER, REPO, SESSIONS } from "./config.ts";
 import {
   type Entry, LANES, STATES, entries, finish, hasValue, isField, load, newEntry, parsePr, rankKey, save, snoozed,
 } from "./entry.ts";
@@ -16,8 +16,19 @@ export function show(e: Entry, headerOnly = false): void {
     (hasValue(e.my_teams) ? `\n  teams: ${e.my_teams}` : "") +
     (e.disposition !== "-" ? `\n  disposition: ${e.disposition} at ${e.disposition_at}` : "") +
     (e.state === "waiting" ? `\n  waiting ${describeWait(e)}` : "") +
-    (hasValue(e.note) ? `\n  note: ${e.note}` : ""));
+    (hasValue(e.note) ? `\n  note: ${e.note}` : "") +
+    (resumeHint(e) ? `\n  session: ${resumeHint(e)}` : ""));
   if (!headerOnly) print(e.body.trimEnd());
+}
+
+// The command that opens the entry's review session, or null.
+function resumeHint(e: Entry): string | null {
+  const i = e.session.indexOf(":");
+  if (!hasValue(e.session) || i < 0) return null;
+  const [tool, id] = [e.session.slice(0, i), e.session.slice(i + 1)];
+  const cwd = hasValue(e.session_cwd) ? e.session_cwd : SESSIONS;
+  return `cd ${cwd} && ${tool === "claude" ? `claude --resume ${id}` : `${tool} resume ${id}`}` +
+    (hasValue(e.session_archived) ? ` (archived ${e.session_archived})` : "");
 }
 
 export function listCmd(showAll: boolean, target = BANK_TARGET): void {

@@ -238,7 +238,7 @@ git show <ref>:<path> | grep, not git grep or git log -S. Both are slow on this 
 In zsh, brace a variable before a colon ("${R}:lib/x.js", because "$R:lib" applies the :l modifier),
 and quote words that start with = (zsh expands =cmd).
 <For a re-review: the user's last decisive review was at <rereview_from>. Focus on what changed since.>
-Slot: <none | <slot path>, held for you; build and run only there>.
+Slot: <none | <slot path>, held for you; build and run only there, always with QUIC=1 (QUIC=1 devc.sh build, QUIC=1 repro.sh)>.
 Rules: never call gh or post anything. Without a slot, never check out, build, or run node.
 Read discussion only from discussion.json. Cite file:line for code claims. Cite dossier facts by
 file and field, or by author and time. ci.txt wins over older CI comments. GitHub Actions results
@@ -279,7 +279,7 @@ scripts/bank.ts slot release <slot> <pr>        # refuses while the checkout has
 Rules:
 
 - Acquire before the agent starts, release after it reports. Never give one slot to two agents, or one PR two slots (`repro.sh` uses a `repro-<pr>` branch in the shared repository).
-- An agent works only in its slot's checkout, through `nodejs-contribute`'s `devc.sh` and `repro.sh`.
+- An agent works only in its slot's checkout, through `nodejs-contribute`'s `devc.sh` and `repro.sh`, always with `QUIC=1` (see [Slot images](#slot-images)).
 - `repro.sh` leaves the PR's build in `out/`. Run `devc.sh build` in the slot before anything that needs `main`'s binary.
 - A slot lock left without an owner record (a crash during `acquire`) is reclaimed after 60 seconds. `slot status` shows it.
 - Claude Code blocks `rm -rf` on variable paths. Clean up with literal paths.
@@ -294,7 +294,7 @@ Slot builds start from the devcontainer image's prebuilt `out/`, so the image's 
 
 Nothing here touches a held slot. `slot acquire any` prefers a slot on the local image, and warns when it hands out an older one. `slot status` shows each container's image, the commit it was built from, and how far that is behind `upstream/main`. A slot left held as `image-move` by a lost worker is released after 60 seconds.
 
-A moved container builds without QUIC. QUIC PRs need `QUIC=1` (`nodejs-contribute`, *Configure-time feature gating*).
+Slots always build with QUIC: `bank.ts` sets `QUIC=1` for every command it runs, including image moves, and agents pass it to `devc.sh` and `repro.sh` themselves. A QUIC-enabled binary behaves the same for everything else (`node:quic` needs `--experimental-quic` at runtime), and one fixed configure means switching between QUIC and other PRs never reconfigures or rebuilds. `QUIC=0` in the bank's environment turns it off.
 
 `bank.ts image prune` removes `out/` volumes for unused images, in free slots only, through `devc.sh prune`. It matches only volumes named for a slot checkout, never other worktrees' (such as `node-devc-out-http-*`). Ask before running it.
 

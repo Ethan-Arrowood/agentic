@@ -9,14 +9,14 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
-  ARCHIVE, BANK_SCRIPT, BRIEFS, CACHE, CLAUDE_HOME, CLONE, DOSSIER, ENV, NC, REPO, SESSION_CMD, SESSION_MAX_TOKENS,
+  ARCHIVE, BANK_SCRIPT, LOCKS, BRIEFS, CACHE, CLAUDE_HOME, CLONE, DOSSIER, ENV, NC, REPO, SESSION_CMD, SESSION_MAX_TOKENS,
   SESSION_MODEL, SESSION_TIMEOUT_MINUTES, SESSION_TOOLS, SESSIONS,
 } from "./config.ts";
 import { put, deferCmd } from "./commands.ts";
 import { type Entry, hasValue, load, parsePr, save, sessionPidFile, stopSession } from "./entry.ts";
 import { Flock, SlotLock, entryLock } from "./lock.ts";
 import { slots } from "./slots.ts";
-import { MINUTE, clip, die, iso, lines, now, print, readText, squash, writeText } from "./util.ts";
+import { MINUTE, clip, die, iso, lines, now, print, readText, run, sleep, squash, writeText } from "./util.ts";
 
 const TOOL = "claude";
 const LOG = path.join(CACHE, "sessions.tsv");
@@ -240,6 +240,18 @@ function slotPath(name: string | null, pr: string): string | null {
   return slot[1];
 }
 
+// While the user has a review's session open (session open), the bank
+// leaves it alone: two processes writing one transcript would interleave.
+function openMarker(pr: string): string {
+  return path.join(LOCKS, `open-${pr}.json`);
+}
+
+function refuseWhileOpen(pr: string): void {
+  if (fs.existsSync(openMarker(pr))) {
+    die(`#${pr}'s session is open for you (session open); run session close ${pr} first`, 3);
+  }
+}
+
 // One session command per PR at a time.
 function sessionLock(pr: string): Flock {
   const lock = new Flock(`session-${pr}`);
@@ -286,6 +298,7 @@ function verdict(result: string, words: string[]): [string, string] | null {
 // verify the draft in a fresh session and bank it.
 async function start(pr: string, slotName: string | null): Promise<void> {
   using lock = sessionLock(pr);
+  refuseWhileOpen(pr);
   const e0 = load(pr) ?? die(`no entry for ${pr}; prefetch it first`);
   if (e0.state !== "preparing") die(`#${pr} is ${e0.state}, not preparing; prefetch it first`, 5);
   if (e0.lane === "screen") die(`#${pr} is a screen entry; it needs no session`, 5);
@@ -367,6 +380,7 @@ async function verifyAndPut(pr: string, head: string, slot: string | null): Prom
 // pass it a message. Then verify and bank again.
 async function resumeCmd(pr: string, slotName: string | null, message: string): Promise<void> {
   using lock = sessionLock(pr);
+  refuseWhileOpen(pr);
   const e = load(pr) ?? die(`no entry for ${pr}`);
   if (!["preparing", "needs-run"].includes(e.state)) die(`#${pr} is ${e.state}, not preparing or needs-run`, 5);
   const s = parseSession(e.session) ?? die(`#${pr} has no session; use session start`, 5);
@@ -420,6 +434,51 @@ function archiveCmd(pr: string, del: boolean): void {
     (del ? `, ${removed.length} transcript(s) deleted` : ""));
 }
 
+type OpenSession = { short: string; url: string | null; at: string };
+
+// Open the review's session for the user: Claude Code runs it in the
+// background with Remote Control, so it can be used from the Claude app or
+// claude.ai as well as with claude attach. Prints the link once it appears.
+function openCmd(pr: string): void {
+  using lock = sessionLock(pr);
+  const e = load(pr) ?? die(`no entry for ${pr}`);
+  const s = parseSession(e.session) ?? die(`#${pr} has no session`, 5);
+  if (s[0] !== TOOL) die(`#${pr}'s session is a ${s[0]} session; only ${TOOL} sessions can be opened here`, 5);
+  if (fs.existsSync(openMarker(pr))) {
+    const o = JSON.parse(readText(openMarker(pr))) as OpenSession;
+    print(`#${pr}: already open as ${o.short}${o.url ? `: ${o.url}` : ""}`);
+    return;
+  }
+  const cwd = hasValue(e.session_cwd) ? e.session_cwd : SESSIONS;
+  const r = run([SESSION_CMD, "--bg", "--resume", s[1], "--remote-control", `review #${pr}`],
+    { cwd, env: ENV, stderr: "stdout" });
+  if (/not trusted/i.test(r.stdout)) {
+    die(`Claude Code doesn't trust ${cwd} yet. Run claude there once and accept the prompt ` +
+      `(or set hasTrustDialogAccepted for it in ~/.claude.json), then retry`, 4);
+  }
+  const short = /backgrounded\W+([0-9a-z]+)/i.exec(r.stdout)?.[1];
+  if (r.status !== 0 || !short) die(`#${pr}: could not open the session: ${clip(squash(r.stdout), 300)}`);
+  // The Remote Control link shows up in the session's output once it connects.
+  let url: string | null = null;
+  for (let i = 0; i < 30 && !url; i++) {
+    url = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+/.exec(run([SESSION_CMD, "logs", short], { env: ENV }).stdout)?.[0] ?? null;
+    if (!url) sleep(1);
+  }
+  writeText(openMarker(pr), JSON.stringify({ short, url, at: iso(now()) } satisfies OpenSession) + "\n");
+  print(`#${pr}: session open as ${short} (${TOOL}:${s[1]})`);
+  print(url ? `  remote: ${url}` : "  remote: no link yet; it shows in the Claude app under Remote Control");
+  print(`  here: claude attach ${short}. When done: bank.ts session close ${pr}`);
+}
+
+// Stop the session the user had open, and let the bank use it again.
+function closeCmd(pr: string): void {
+  if (!fs.existsSync(openMarker(pr))) die(`#${pr}'s session is not open`, 5);
+  const o = JSON.parse(readText(openMarker(pr))) as OpenSession;
+  const r = run([SESSION_CMD, "stop", o.short], { env: ENV, stderr: "stdout" });
+  fs.rmSync(openMarker(pr));
+  print(`#${pr}: session ${o.short} closed` + (r.status === 0 ? "" : ` (claude stop said: ${clip(squash(r.stdout), 200)})`));
+}
+
 // What sessions cost, from cache/sessions.tsv.
 function costCmd(days: number): void {
   const since = now() - days * 24 * 60 * MINUTE;
@@ -438,7 +497,7 @@ function costCmd(days: number): void {
 }
 
 export const SESSION_USAGE = "session start <pr> [--slot <name>] | resume <pr> [--slot <name>] [message...] | " +
-  "verify <pr> [--slot <name>] | archive <pr> [--delete] | cost [--days N]";
+  "verify <pr> [--slot <name>] | open <pr> | close <pr> | archive <pr> [--delete] | cost [--days N]";
 
 export async function sessionCmd(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
@@ -466,6 +525,10 @@ export async function sessionCmd(args: string[]): Promise<void> {
       return resumeCmd(pr, slot, words.join(" "));
     case "verify":
       return verifyCmd(pr, slot);
+    case "open":
+      return openCmd(pr);
+    case "close":
+      return closeCmd(pr);
     case "archive":
       return archiveCmd(pr, del);
     default:

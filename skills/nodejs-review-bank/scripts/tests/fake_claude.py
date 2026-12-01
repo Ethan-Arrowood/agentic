@@ -17,6 +17,19 @@ from pathlib import Path
 
 d = Path(os.environ["FAKE_CLAUDE_DIR"])
 argv = sys.argv[1:]
+
+# Background sessions (session open/close): `--bg`, `logs`, and `stop`.
+if argv[:1] in (["logs"], ["stop"]) or "--bg" in argv:
+    with open(d / "bg.log", "a") as log:
+        log.write(json.dumps({"argv": argv, "cwd": os.getcwd()}) + "\n")
+    if os.environ.get("FAKE_UNTRUSTED"):
+        print("Workspace not trusted. Run `claude` in this directory once and accept the trust prompt, then retry.")
+    elif argv[0] == "logs":
+        print("\x1b[2m/remote-control is active \u00b7 Continue at https://claude.ai/code/session_01Fake\x1b[0m")
+    elif "--bg" in argv:
+        print(f"backgrounded \u00b7 {argv[argv.index('--resume') + 1][:8]} (idle)")
+    sys.exit(0)
+
 prompt = sys.stdin.read()
 
 def opt(flag):

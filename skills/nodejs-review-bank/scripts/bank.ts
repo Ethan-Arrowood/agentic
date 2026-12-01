@@ -40,6 +40,9 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts session resume <pr> [--slot <name>] [message...]   continue the session (run its
                                           Needs a run items in the slot, or pass a message), then verify and bank
   bank.ts session verify <pr> [--slot <name>]   verify the draft again and bank it
+  bank.ts session open <pr>               run the review's session in the background with Remote Control,
+                                          for the user; prints its claude.ai link
+  bank.ts session close <pr>              stop it, so the bank can use the session again
   bank.ts session archive <pr> [--delete] mark the session archived and stop it; --delete removes transcripts
   bank.ts session cost [--days N]         what sessions cost (default the last 7 days)
   bank.ts image prune                     remove free slots' out/ volumes for unused images

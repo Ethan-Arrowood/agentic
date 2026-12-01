@@ -2079,6 +2079,34 @@ describe("sessions", { concurrency: 1 }, () => {
     assert.deepEqual(claudeCalls().map((c) => c.role), ["prepare"]);
   });
 
+  test("open runs the session in the background with remote control, and close stops it", () => {
+    const cwd = path.join(b.bank, "sessions");
+    b.writeEntry(5, { state: "needs-run", session: "claude:abcdef0123", session_cwd: cwd });
+    fs.mkdirSync(cwd, { recursive: true });
+    const out = b.runBank(["session", "open", "5"]).stdout;
+    assertIn("session open as abcdef01", out);
+    assertIn("remote: https://claude.ai/code/session_01Fake", out);
+    const bg = splitlines(readText(path.join(b.fake, "bg.log"))).map((l) => JSON.parse(l));
+    assert.deepEqual(bg[0].argv, ["--bg", "--resume", "abcdef0123", "--remote-control", "review #5"]);
+    assert.equal(fs.realpathSync(bg[0].cwd), fs.realpathSync(cwd));
+    // While it's open, the bank leaves the session alone.
+    const p = b.runBank(["session", "resume", "5", "a", "question"], { check: false });
+    assert.equal(p.returncode, 3, p.stdout + p.stderr);
+    assertIn("session close 5", p.stderr);
+    assertIn("already open as abcdef01", b.runBank(["session", "open", "5"]).stdout);
+    assertIn("closed", b.runBank(["session", "close", "5"]).stdout);
+    assert.deepEqual(splitlines(readText(path.join(b.fake, "bg.log"))).map((l) => JSON.parse(l).argv).at(-1), ["stop", "abcdef01"]);
+    assert.equal(b.runBank(["session", "close", "5"], { check: false }).returncode, 5);
+  });
+
+  test("open explains an untrusted session folder", () => {
+    b.writeEntry(5, { state: "ready", session: "claude:abcdef0123", session_cwd: path.join(b.bank, "sessions") });
+    const p = b.runBank(["session", "open", "5"], { check: false, env: { ...b.env, FAKE_UNTRUSTED: "1" } });
+    assert.equal(p.returncode, 4, p.stdout + p.stderr);
+    assertIn("doesn't trust", p.stderr);
+    assert.ok(!exists(path.join(b.bank, "locks", "open-5.json")));
+  });
+
   test("cost sums the session log", () => {
     b.cache("sessions.tsv", "at\tpr\trole\tsession\tstatus\tseconds\tcost_usd\tturns\tcontext\n"
       + `${ago({ hours: 1 })}\t5\tprepare\tclaude:a\tok\t100\t1.5000\t3\t10\n`

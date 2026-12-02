@@ -34,7 +34,13 @@ type Detail = {
   author: { login: string } | null;
   commits: { nodes: { commit: { committedDate: string; statusCheckRollup: { state: string } | null } }[] };
   comments: { nodes: { author: { login: string } | null; createdAt: string }[] };
+  timelineItems: { nodes: LabelEvent[] };
 };
+
+type LabelEvent = { __typename: string; createdAt: string; actor: { login: string } | null; label: { name: string } };
+
+// The user labeled this PR stalled, and something removed the label since.
+type Unstalled = { labeledAt: number; removedAt: number; removedBy: string };
 
 function readLedger(): Ledger {
   try {
@@ -70,7 +76,9 @@ function details(prs: string[]): Map<string, Detail> {
   for (let i = 0; i < prs.length; i += 30) {
     const fields = prs.slice(i, i + 30).map((n) =>
       `p${n}: pullRequest(number:${n}){number title createdAt headRefOid mergeable authorAssociation author{login} ` +
-      "commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}} comments(last:50){nodes{author{login} createdAt}}}").join(" ");
+      "commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}} comments(last:50){nodes{author{login} createdAt}} " +
+      "timelineItems(last:50,itemTypes:[LABELED_EVENT,UNLABELED_EVENT]){nodes{__typename " +
+      "...on LabeledEvent{createdAt actor{login} label{name}} ...on UnlabeledEvent{createdAt actor{login} label{name}}}}}").join(" ");
     const repo = graphql<Record<string, Detail | null>>(`query{repository(owner:"${OWNER}",name:"${NAME}"){${fields}}}`);
     for (const d of Object.values(repo)) if (d) out.set(String(d.number), d);
   }
@@ -87,6 +95,20 @@ function lastAuthorActivity(d: Detail): number {
   return Math.max(commit, ...comments);
 }
 
+// Whether the user labeled the PR stalled and the label was removed since.
+// node's close-stalled workflow (actions/stale) removes it when it counts
+// activity after the label, so the PR stays open with nothing to show for
+// the user's earlier pass.
+function unstalled(d: Detail, login: string): Unstalled | null {
+  const events = d.timelineItems.nodes.filter((e) => e.label?.name === "stalled");
+  const mine = events.filter((e) => e.__typename === "LabeledEvent" && e.actor?.login === login).at(-1);
+  if (!mine) return null;
+  const labeledAt = parseIso(mine.createdAt) ?? 0;
+  const removed = events.find((e) => e.__typename === "UnlabeledEvent" && (parseIso(e.createdAt) ?? 0) >= labeledAt);
+  if (!removed) return null;
+  return { labeledAt, removedAt: parseIso(removed.createdAt) ?? 0, removedBy: removed.actor?.login ?? "ghost" };
+}
+
 function day(t: number): string {
   return iso(t).slice(0, 10);
 }
@@ -101,44 +123,36 @@ export function sweepCmd(args: string[]): void {
   if (!/^\d+$/.test(batchArg) || Number(batchArg) < 1) die("--batch must be a positive whole number", 2);
   const batch = Number(batchArg);
 
+  const login = me();
   const ledger = readLedger();
   const listed = discover();
   const labeled = [...listed.values()].filter((p) => p.labels.some((l) => l.name === "stalled"));
   const open = [...listed.values()].filter((p) => !p.labels.some((l) => l.name === "stalled"))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.number - b.number);
-  // A disposition holds until a push (checked below); "active" lapses.
+  // Every open PR but those found active recently: a handled one is checked
+  // for a push, and any can turn out to be one the user stalled before.
   const due = open.filter((p) => {
     const s = ledger.swept[String(p.number)];
-    if (!s) return true;
-    if (s.disposition === "active") return now() - (parseIso(s.at) ?? 0) > ACTIVE_RECHECK_DAYS * DAY;
-    return true;
-  });
-  // Check the handled ones too, cheaply, in the same batch: a push revives them.
-  const handled = due.filter((p) => ledger.swept[String(p.number)] && ledger.swept[String(p.number)].disposition !== "active");
-  const fresh = due.filter((p) => !ledger.swept[String(p.number)] || ledger.swept[String(p.number)].disposition === "active");
-  const take = [...fresh.slice(0, batch), ...handled].map((p) => String(p.number));
-  const info = details(take);
+    return !(s?.disposition === "active" && now() - (parseIso(s.at) ?? 0) <= ACTIVE_RECHECK_DAYS * DAY);
+  }).map((p) => String(p.number));
+  const info = details(due);
 
-  const targets: string[] = [], parked: string[] = [];
+  const restall: string[] = [], quiet: [string, boolean][] = [];
   let active = 0, revived = 0, stillHandled = 0;
   const heads: Record<string, string> = {};
-  for (const n of take) {
+  for (const n of due) {
     const d = info.get(n);
     if (!d) continue;
     heads[n] = d.headRefOid;
     const prior = ledger.swept[n];
-    const isRevived = prior && prior.disposition !== "active" && prior.head !== d.headRefOid;
-    if (prior && prior.disposition !== "active" && !isRevived) {
+    const handled = prior !== undefined && prior.disposition !== "active";
+    const isRevived = handled && prior.head !== d.headRefOid;
+    if (handled && !isRevived) {
       stillHandled++;
       continue;
     }
     const last = lastAuthorActivity(d);
-    if (now() - last <= STALLED_DAYS * DAY && !isRevived) {
-      ledger.swept[n] = { disposition: "active", head: d.headRefOid, at: iso(now()) };
-      active++;
-      continue;
-    }
-    if (isRevived) revived++;
+    const un = unstalled(d, login);
     const badges = [
       isRevived ? `🔁 REVIVED (was ${prior!.disposition})` : "",
       `⏳ ${((now() - last) / (365 * DAY)).toFixed(1)}y`,
@@ -147,16 +161,31 @@ export function sweepCmd(args: string[]): void {
     ].filter(Boolean).join(" ");
     const line = `  https://github.com/${REPO}/pull/${n}  created ${day(parseIso(d.createdAt) ?? 0)}, ` +
       `author last active ${day(last)}  @${d.author?.login ?? "ghost"} (${d.authorAssociation})  ${badges}  ${clip(d.title, 60)}`;
-    (EXTERNAL.includes(d.authorAssociation) ? targets : parked).push(line);
+    // Stalled by the user, label removed, and the author still silent since.
+    if (un && last < un.labeledAt) {
+      restall.push(`${line}\n      🏷️ you labeled it stalled ${day(un.labeledAt)}; @${un.removedBy} removed the label ${day(un.removedAt)}`);
+      continue;
+    }
+    if (now() - last <= STALLED_DAYS * DAY && !isRevived) {
+      ledger.swept[n] = { disposition: "active", head: d.headRefOid, at: iso(now()) };
+      active++;
+      continue;
+    }
+    if (isRevived) revived++;
+    quiet.push([line, EXTERNAL.includes(d.authorAssociation)]);
   }
   writeLedger(ledger);
   writeCacheJson("sweep-heads.json", { ...readCacheJson<Record<string, string>>("sweep-heads.json"), ...heads });
 
+  const shown = quiet.slice(0, batch);
+  const targets = shown.filter(([, ext]) => ext).map(([l]) => l), parked = shown.filter(([, ext]) => !ext).map(([l]) => l);
   const swept = Object.values(ledger.swept).filter((s) => s.disposition !== "active").length;
   print(`sweep: ${listed.size} open PRs labeled ${LABELS.join(" ")}; ${labeled.length} already labeled stalled ` +
     `(🏷️ the automation owns them); ${swept} handled by you before`);
-  print(`batch: the oldest ${Math.min(batch, fresh.length)} not swept yet, plus ${handled.length} handled ones checked for a push; ` +
-    `${Math.max(0, fresh.length - batch)} more after this (sweep again for the next batch)`);
+  print(`batch: the oldest ${shown.length} of ${quiet.length} quiet PRs not swept yet; ` +
+    `${quiet.length - shown.length} more after this (mark these, then sweep again)`);
+  print(`\n🏷️ stalled by you before, label since removed, author still silent (${restall.length}): re-label or close`);
+  print(restall.join("\n") || "  none");
   print(`\n🧹 stalled targets: external authors, no author activity for 6 months (${targets.length}), oldest first`);
   print(targets.join("\n") || "  none");
   print(`\n🤝 collaborator-parked: ping or leave, never treat as abandoned (${parked.length})`);

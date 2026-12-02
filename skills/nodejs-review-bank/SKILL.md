@@ -373,10 +373,12 @@ scripts/bank.ts sweep mark <pr> stalled|pinged|kept|reviewed
 `sweep`:
 
 1. Lists open, non-draft PRs not by the user with a networking label (`net http https http2 quic dgram tls dns stream`, `SWEEP_LABELS`), one label at a time, `SWEEP_SLEEP` (10) seconds apart. PRs already labeled `stalled` are counted and skipped: the automation owns them.
-2. Takes the oldest `--batch` PRs by creation date that aren't in the ledger, and measures each author's last activity: their last commit or their last comment. Never `updatedAt`: bot and label sweeps and collaborators' comments keep it recent on PRs whose author left years ago. Activity within 6 months makes a PR active, and it's checked again after 30 days.
+2. Reads every open PR that isn't in the ledger (or was found active over 30 days ago), measures each author's last activity: their last commit or their last comment. Never `updatedAt`: bot and label sweeps and collaborators' comments keep it recent on PRs whose author left years ago. Activity within 6 months makes a PR active, and it's checked again after 30 days.
 3. Splits the rest by the author's association, and prints two lists, oldest first. Never merge them:
    - 🧹 **Stalled targets:** `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`, or `NONE`. An external author, almost certainly gone. Age alone satisfies the "check whether they intend to continue" courtesy.
    - 🤝 **Collaborator-parked:** `MEMBER`, `COLLABORATOR`, or `OWNER`. A core contributor who may have parked the work on purpose (a `semver-major` waiting for a release window, or a `review wanted` PR). Don't treat it as abandoned. Suggest a light "still pursuing this?" ping instead.
+
+First, `🏷️` lists PRs the user labeled `stalled` before whose label was removed since, while the author stayed silent. node's `close-stalled` workflow sometimes drops the label, which leaves the PR open with nothing to show for the earlier pass. These are the cheapest to finish: re-label or close. The sweep reads them from each PR's label history, so it finds them even without a ledger entry. A PR whose author came back after the label was removed is treated like any other.
 
 Badges: `⏳ <N>y` since the author's last activity, `⚔️ CONFLICTING`, `⚠️ CI` (the head's checks failed), and `🔁 REVIVED` for a PR the user handled whose author has pushed since.
 

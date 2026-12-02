@@ -2406,10 +2406,10 @@ describe("sweep", { concurrency: 1 }, () => {
   const listed = (n: number, { created = ago({ days: 900 }), login = "someone", draft = false, labels = ["net"] } = {}) =>
     ({ number: n, createdAt: created, isDraft: draft, author: { login }, labels: labels.map((name) => ({ name })) });
   const detail = (n: number, { assoc = "CONTRIBUTOR", commit = ago({ days: 800 }), head = A, comments = [] as Obj[],
-    mergeable = "MERGEABLE", ci = "SUCCESS" } = {}) =>
+    mergeable = "MERGEABLE", ci = "SUCCESS", events = [] as Obj[] } = {}) =>
     ({ number: n, title: `PR ${n}`, createdAt: ago({ days: 900 }), headRefOid: head, mergeable, authorAssociation: assoc,
       author: { login: "someone" }, commits: { nodes: [{ commit: { committedDate: commit, statusCheckRollup: { state: ci } } }] },
-      comments: { nodes: comments } });
+      comments: { nodes: comments }, timelineItems: { nodes: events } });
   const rules = (list: Obj[], details: Obj[]) => b.rules([
     { match: ["pr", "list", "--label", "net"], stdout: list },
     { match: ["pr", "list"], stdout: [] },
@@ -2454,7 +2454,26 @@ describe("sweep", { concurrency: 1 }, () => {
     const out = b.runBank(["sweep", "--batch", "1"]).stdout;
     assertIn("pull/2 ", out);
     assertNotIn("pull/1 ", out);
-    assertIn("1 more after this", out);
+    assertIn("the oldest 1 of 2 quiet PRs not swept yet; 1 more after this", out);
+  });
+
+  test("a pr the user stalled whose label was removed comes first, with when and by whom", () => {
+    const stall = (by: string, when: string) => ({ __typename: "LabeledEvent", createdAt: when, actor: { login: by }, label: { name: "stalled" } });
+    const unstall = (when: string) => ({ __typename: "UnlabeledEvent", createdAt: when, actor: { login: "github-actions" }, label: { name: "stalled" } });
+    rules([listed(1), listed(2), listed(3)], [
+      detail(1, { events: [stall("me", ago({ days: 140 })), unstall(ago({ days: 139 }))] }),
+      // The author answered after the label came off: an ordinary quiet PR again, not a re-stall.
+      detail(2, { events: [stall("me", ago({ days: 400 })), unstall(ago({ days: 399 }))], commit: ago({ days: 300 }) }),
+      // Someone else's stall doesn't count as the user's earlier pass.
+      detail(3, { events: [stall("someone", ago({ days: 140 })), unstall(ago({ days: 139 }))] }),
+    ]);
+    const out = b.runBank(["sweep"]).stdout;
+    const [restall, rest] = out.split("🧹");
+    assert.match(restall, /pull\/1 [\s\S]*🏷️ you labeled it stalled \d{4}-\d\d-\d\d; @github-actions removed the label/);
+    for (const n of [2, 3]) {
+      assertNotIn(`pull/${n} `, restall);
+      assertIn(`pull/${n} `, rest);
+    }
   });
 
   test("sweep mark checks its arguments", () => {

@@ -307,17 +307,17 @@ Slots always build with QUIC: `bank.ts` sets `QUIC=1` for every command it runs,
 Run recipes, from the slot's checkout:
 
 - **Crash or fix:** `repro.sh <pr> <test-path> [runs]`.
-- **A test the PR adds:** `repro.sh` reports `MODULE_NOT_FOUND` on main, because the file isn't there. To show it fails on main, copy it into the slot's ignored `.claude/tmp/`, fix its relative requires, and run it against main's `lib/`:
+- **A test the PR adds:** `repro.sh` reports `MODULE_NOT_FOUND` on main, because the file isn't there. To show it fails on main, copy it into the slot's ignored `.review-tmp/` (`slot acquire` creates it; Claude Code refuses session writes under `.claude/`), fix its relative requires, and run it against main's `lib/`:
   ```bash
-  git show refs/review-bank/<pr>:test/parallel/test-foo.js | sed "s#require('\.\./#require('../../test/#g" > .claude/tmp/test-foo.js
-  <nodejs-contribute>/scripts/devc.sh run out/Release/node .claude/tmp/test-foo.js
+  git show refs/review-bank/<pr>:test/parallel/test-foo.js | sed "s#require('\.\./#require('../test/#g" > .review-tmp/test-foo.js
+  <nodejs-contribute>/scripts/devc.sh run out/Release/node .review-tmp/test-foo.js
   ```
 - **A PR that only changes existing `lib/*.js` files:** no rebuild needed, since the binary loads `lib/` from disk. Write the PR's version into the file in place, run, then restore. Never `git apply`: it replaces the file, and the container's bind mount then fails with "Cannot load externalized builtin". If `main` changed the file since the PR's merge base, merge first:
   ```bash
-  git show "$(git merge-base main refs/review-bank/<pr>)":lib/foo.js > .claude/tmp/base.js
-  git show refs/review-bank/<pr>:lib/foo.js > .claude/tmp/pr.js
-  git merge-file -p lib/foo.js .claude/tmp/base.js .claude/tmp/pr.js > .claude/tmp/patched.js
-  cat .claude/tmp/patched.js > lib/foo.js
+  git show "$(git merge-base main refs/review-bank/<pr>)":lib/foo.js > .review-tmp/base.js
+  git show refs/review-bank/<pr>:lib/foo.js > .review-tmp/pr.js
+  git merge-file -p lib/foo.js .review-tmp/base.js .review-tmp/pr.js > .review-tmp/patched.js
+  cat .review-tmp/patched.js > lib/foo.js
   # run the test, then restore:
   git checkout -- lib/foo.js
   ```

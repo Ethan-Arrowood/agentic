@@ -137,6 +137,21 @@ function slotStatus(): void {
   }
 }
 
+// The slot's scratch folder for sessions, .review-tmp/, ignored through the
+// clone's info/exclude (shared by its worktrees) so it never makes a slot
+// dirty. Not under .claude/: Claude Code refuses session writes there.
+export const SCRATCH = ".review-tmp";
+function ensureScratch(p: string): void {
+  fs.mkdirSync(path.join(p, SCRATCH), { recursive: true });
+  const common = run(["git", "-C", p, "rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim();
+  if (!common) return;
+  const exclude = path.join(common, "info", "exclude");
+  const text = fs.existsSync(exclude) ? readText(exclude) : "";
+  if (lines(text).some((l) => l.trim() === `/${SCRATCH}/`)) return;
+  fs.mkdirSync(path.dirname(exclude), { recursive: true });
+  fs.appendFileSync(exclude, `${text && !text.endsWith("\n") ? "\n" : ""}/${SCRATCH}/\n`);
+}
+
 function slotAcquire(args: string[]): void {
   const usage = "usage: slot acquire <slot|any> <pr> [owner]";
   const want = args[1] ?? die(usage), pr = args[2] ?? die(usage), owner = args[3] ?? "orchestrator";
@@ -159,6 +174,7 @@ function slotAcquire(args: string[]): void {
         continue;
       }
       if (new SlotLock(name).acquire({ pr, owner, at: iso(now()) })) {
+        ensureScratch(p);
         print(`${name}\t${p}`);
         const i = info.get(name);
         if (i?.outdated === "yes") {

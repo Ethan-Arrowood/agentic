@@ -888,6 +888,19 @@ describe("bank", { concurrency: 1 }, () => {
     assert.ok(exists(path.join(d, "metadata.txt")));
   });
 
+  test("acquire makes an ignored scratch folder outside .claude", () => {
+    b.makeSlots("1");
+    b.runBank(["slot", "acquire", "1", "5"]);
+    const slot = path.join(b.tmp, "slot1");
+    assert.ok(fs.statSync(path.join(slot, ".review-tmp")).isDirectory());
+    writeText(path.join(slot, ".review-tmp", "probe.js"), "1\n");
+    assert.equal(gitOut(["-C", slot, "status", "--porcelain"]), "");
+    b.runBank(["slot", "release", "1", "5"]);
+    b.runBank(["slot", "acquire", "1", "6"]);
+    const exclude = readText(path.join(slot, ".git", "info", "exclude"));
+    assert.equal(exclude.split("\n").filter((l) => l === "/.review-tmp/").length, 1);
+  });
+
   test("an ownerless slot lock is reclaimed", () => {
     b.makeSlots("1");
     const lock = path.join(b.bank, "locks", "slot-1");

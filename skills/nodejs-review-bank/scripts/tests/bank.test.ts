@@ -2345,8 +2345,10 @@ describe("profiles", { concurrency: 1 }, () => {
     assertIn("tick ", out);
     assertIn("Review of 5", out);
     assert.equal(b.entry(5).state, "presented");
-    // The bank had room for one more: the open entry fills a lean target of 1.
+    // The tick plans while 5 still holds lean's one place; presenting frees
+    // it, so next plans again and names what to prepare while the user reads.
     assertIn("plan: bank is full", out);
+    assert.match(out, /Review of 5[\s\S]*prepare while you read:\nPREPARE 6/);
     const again = b.runBank(["next"], { check: false });
     assert.equal(again.returncode, 1);
     assertIn("still presented", again.stderr);

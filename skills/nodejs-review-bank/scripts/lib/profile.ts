@@ -5,6 +5,7 @@ import {
 } from "./config.ts";
 import { present } from "./commands.ts";
 import { entries } from "./entry.ts";
+import { plan } from "./queue.ts";
 import { tickCmd } from "./tick.ts";
 import { BankError, die, print, readText, run, writeAtomic } from "./util.ts";
 
@@ -78,7 +79,9 @@ export function profileCmd(args: string[]): void {
 
 // bank.ts next: the lean flow's one step, usable in full too. A real tick
 // (refresh what's due, sync, plan), then present the top ready entry. The
-// tick's PREPARE lines say what to prepare next, in the background.
+// tick plans while that entry still holds its place, so after presenting
+// (which frees it) it plans again: its PREPARE line is what to prepare in
+// the background while the user reads.
 export async function nextCmd(target: number): Promise<void> {
   const cur = entries().find((e) => e.state === "presented");
   if (cur) die(`#${cur.pr} is still presented; record its disposition first (sync, or set ${cur.pr} state=done disposition=skipped)`);
@@ -86,6 +89,9 @@ export async function nextCmd(target: number): Promise<void> {
   print("");
   try {
     present();
+    const [next] = plan(target);
+    const prepare = next.filter((l) => l.startsWith("PREPARE"));
+    if (prepare.length) print(`\nprepare while you read:\n${prepare.join("\n")}`);
   } catch (err) {
     // Nothing ready yet: the tick's PREPARE lines say what to prepare.
     if (!(err instanceof BankError) || err.code !== 3) throw err;

@@ -1551,6 +1551,28 @@ describe("bank", { concurrency: 1 }, () => {
     assert.equal(b.entry(5).note, `woke: CI green at ${A.slice(0, 12)}`);
   });
 
+  test("an approval with green ci in the dossier finishes a fresh entry", () => {
+    b.writeEntry(5, { state: "presented", lane: "fresh", created_at: ago({ hours: 2 }) });
+    fs.mkdirSync(path.join(b.bank, "dossier", "5"), { recursive: true });
+    writeText(path.join(b.bank, "dossier", "5", "ci.txt"), `#5: CI=SUCCESS  job=1  HEAD-MATCH  [head ${A.slice(0, 12)}]\n`);
+    const node = b.reviewedNode(5, A);
+    node.reviews.nodes = [{ state: "APPROVED", submittedAt: ago({ minutes: 10 }), commit: { oid: A } }];
+    b.rules([b.syncRule(node)]);
+    b.runBank(["sync"]);
+    assert.equal(b.entry(5).state, "done");
+  });
+
+  test("an approval on a pr with commit-queue finishes it without a hold", () => {
+    b.writeEntry(5, { state: "presented", lane: "fresh", created_at: ago({ hours: 2 }) });
+    const node = b.reviewedNode(5, A, { labels: ["commit-queue"] });
+    node.reviews.nodes = [{ state: "APPROVED", submittedAt: ago({ minutes: 10 }), commit: { oid: A } }];
+    b.rules([b.syncRule(node)]);
+    b.runBank(["sync"]);
+    const e = b.entry(5);
+    assert.equal(e.state, "done", e.wait_for);
+    assert.match(e.disposition, /^approved/);
+  });
+
   test("a re-review comes before a commit-queue check", () => {
     // The cq candidate was updated more recently, so only the lane order puts
     // the re-review first.

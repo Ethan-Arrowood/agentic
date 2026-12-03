@@ -178,7 +178,8 @@ function latestStates(reviews: Review[]): Map<string, Review> {
 // The PR's re-review bucket and approval count. Null when the user only
 // commented (or their only decisive review was dismissed by a later one).
 //   RE-REVIEW-ASAP  changes requested, and the head moved: the author pushed a fix
-//   RE-REVIEW       approved, and the head moved: the approval may not cover it
+//   RE-REVIEW       approved, and the head moved: the approval may not cover
+//                   it. Not once it has commit-queue: the queue lands it.
 //   CQ-CANDIDATE    approved at the head, enough approvals (2, or 1 once open
 //                   over 7 days), mergeable or UNKNOWN, no commit-queue label
 //   UNADDRESSED     changes requested, head unchanged: waiting on the author
@@ -193,7 +194,7 @@ function classify(d: ReviewedPr, login: string): [string | null, number] {
   const approvals = [...states.values()].filter((r) => r.state === "APPROVED").length;
   const needed = now() - (parseIso(d.createdAt) ?? now()) > 7 * DAY ? 1 : 2;
   if (mine.state === "CHANGES_REQUESTED") return [advanced ? "RE-REVIEW-ASAP" : "UNADDRESSED", approvals];
-  if (mine.state === "APPROVED" && advanced) return ["RE-REVIEW", approvals];
+  if (mine.state === "APPROVED" && advanced) return [labels.has("commit-queue") ? "CURRENT" : "RE-REVIEW", approvals];
   if (mine.state === "APPROVED" && approvals >= needed && !labels.has("commit-queue") &&
       ["MERGEABLE", "UNKNOWN"].includes(d.mergeable)) {
     return ["CQ-CANDIDATE", approvals];

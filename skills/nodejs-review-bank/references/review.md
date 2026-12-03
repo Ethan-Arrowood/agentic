@@ -37,7 +37,7 @@ The re-review lane finds open PRs the user reviewed (`reviewed-by:`, which finds
 | Bucket | Meaning |
 |--------|---------|
 | RE-REVIEW-ASAP | The user requested changes and the head moved: the author pushed a fix |
-| RE-REVIEW | The user approved and the head moved: the approval may not cover the new commits |
+| RE-REVIEW | The user approved and the head moved: the approval may not cover the new commits. Not with a `commit-queue` label: the queue lands it. |
 | CQ-CANDIDATE | The user approved the head, approvals meet the bar (2, or 1 once open over 7 days), mergeable or `UNKNOWN`, no `commit-queue` label. Confirm CI is green at the head before recommending `commit-queue`. |
 | UNADDRESSED | The user requested changes and the head hasn't moved: waiting on the author |
 | CURRENT | Everything else |

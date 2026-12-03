@@ -644,6 +644,32 @@ class BankTest {
     return [head, out, JSON.parse(readText(path.join(this.bank, "dossier", "5", "screen.json")))];
   }
 
+  /**
+   * Prefetch PR 5 after upstream main changed the file the PR changes, so
+   * the two conflict (unless `clean`). The head was committed `committed`
+   * ago; `comments` are [login, text, when].
+   */
+  prefetchConflict({ clean = false, committed = ago({ hours: 5 }), comments = [] as [string, string, string][] } = {}): [string, string] {
+    const head = this.makeClone();
+    const work = path.join(this.tmp, "work");
+    // work's main is the PR head: build upstream's change on its parent.
+    git(["checkout", "-q", "-B", "upstream-main", "HEAD~1"], work);
+    writeText(path.join(work, clean ? "g" : "f"), "upstream moved on\n");
+    git(["add", "-A"], work);
+    git(["commit", "-qm", "upstream"], work);
+    git(["push", "-q", path.join(this.tmp, "upstream.git"), "upstream-main:main"], work);
+    this.cache("release-lines.txt", "active release lines: v22 v24 v26\n");
+    const rules = this.prefetchRules(head);
+    rules[1].stdout.commits = [{ oid: head, messageHeadline: "pr", messageBody: "", committedDate: committed }];
+    const disc = rules[3].stdout.data.repository.pullRequest.comments;
+    disc.nodes = comments.map(([who, text, when], i) => ({ author: { login: who }, authorAssociation: "MEMBER",
+      createdAt: when, isMinimized: false, minimizedReason: null, body: text,
+      url: `https://github.com/nodejs/node/pull/5#issuecomment-${i + 1}` }));
+    disc.totalCount = comments.length;
+    this.rules(rules);
+    return [head, this.runBank(["prefetch", "5"]).stdout];
+  }
+
   /** A screen entry for PR 5 by `bot-ish`, then my comment on it. */
   screenHold(): Obj {
     this.writeEntry(5, { state: "ready", lane: "screen", author: "bot-ish", prepared_at: ago({ hours: 1 }),
@@ -1804,6 +1830,73 @@ describe("bank", { concurrency: 1 }, () => {
     b.rules([b.syncRule(prNode(5, A, { author: "bot-ish", comments: [mine] }))]);
     b.runBank(["sync"]);
     assert.equal(b.entry(5).state, "ready");
+  });
+
+  test("prefetch banks a conflicting pr for a rebase request without an agent", () => {
+    const [, out] = b.prefetchConflict();
+    assertIn("conflicts with upstream/main in 1 file(s): f. No preparing agent", out);
+    const e = b.entry(5);
+    assert.deepEqual([e.state, e.lane, e.note], ["ready", "conflict", "conflicts with upstream/main in 1 file(s): f"]);
+    assertIn("(merge conflict)", e.body);
+    assertIn("### Outline for your comment", e.body);
+    const merge = JSON.parse(readText(path.join(b.bank, "dossier", "5", "merge.json")));
+    assert.deepEqual([merge.result, merge.files], ["conflict", ["f"]]);
+    // No CI or gates calls, and no session.
+    assert.ok(!b.calls().some((c: string[]) => c.join(" ").includes("statusCheckRollup")));
+    assert.ok(!exists(path.join(b.bank, "dossier", "5", "ci.txt")));
+    assertIn("(conflicts with upstream/main", b.runBank(["list"]).stdout);
+    assertIn("CONFLICT 5 ready conflicts with upstream/main", b.runBank(["plan", "--all"]).stdout);
+    assertIn("is a conflict entry; it needs no session", b.runBank(["session", "start", "5"], { check: false }).stderr);
+  });
+
+  test("prefetch prepares a pr that merges cleanly", () => {
+    b.prefetchConflict({ clean: true });
+    const e = b.entry(5);
+    assert.deepEqual([e.state, e.lane], ["preparing", "fresh"]);
+    assert.equal(JSON.parse(readText(path.join(b.bank, "dossier", "5", "merge.json"))).result, "clean");
+  });
+
+  test("prefetch defers a conflicting pr someone already asked to rebase", () => {
+    const [head, out] = b.prefetchConflict({ comments: [
+      ["someone", "I'll rebase this soon", ago({ hours: 1 })],
+      ["reviewer", "LGTM once you rebase on main.", ago({ hours: 2 })]] });
+    assertIn("DEFER #5: conflicts with upstream/main in 1 file(s): f; @reviewer asked for a rebase", out);
+    assertIn("(https://github.com/nodejs/node/pull/5#issuecomment-2)", out);
+    const e = b.entry(5);
+    assert.deepEqual([e.state, e.lane], ["waiting", "conflict"]);
+    const w = Object.fromEntries(e.wait_for.split(",").map((t) => partition(t, "=")));
+    assert.deepEqual([w.push, w.author], [head.slice(0, 12), "someone"]);
+    assert.equal(parseIsoZ(w.until) - parseIsoZ(e.wait_since), 7 * DAY);
+    assert.ok(!exists(path.join(b.bank, "dossier", "5")));
+  });
+
+  test("a rebase request from before the head was committed doesn't defer", () => {
+    b.prefetchConflict({ committed: ago({ hours: 1 }), comments: [["reviewer", "Please rebase.", ago({ hours: 2 })]] });
+    assert.deepEqual([b.entry(5).state, b.entry(5).lane], ["ready", "conflict"]);
+  });
+
+  test("a comment on a conflict entry waits for the author", () => {
+    b.writeEntry(5, { state: "ready", lane: "conflict", author: "someone", head: A, created_at: ago({ hours: 1 }),
+      note: "conflicts with upstream/main in 1 file(s): f" });
+    b.cache("rereview.tsv", b.rereviewRow(5, { bucket: "RE-REVIEW" }));
+    // Sync keeps the lane while the entry waits for the user.
+    b.rules([b.syncRule(prNode(5, A, { author: "someone" }))]);
+    b.runBank(["sync"]);
+    assert.equal(b.entry(5).lane, "conflict");
+    const mine = { author: { login: "me" }, createdAt: ago({ minutes: 30 }), body: "please rebase" };
+    b.rules([b.syncRule(prNode(5, A, { author: "someone", comments: [mine] }))]);
+    b.runBank(["sync"]);
+    const e = b.entry(5);
+    assert.deepEqual([e.state, e.note], ["waiting", "conflict: waiting for a rebase"]);
+    const w = Object.fromEntries(e.wait_for.split(",").map((t) => partition(t, "=")));
+    assert.deepEqual([w.push, w.author], [A.slice(0, 12), "someone"]);
+    assert.ok(!("reviews" in w));
+    // The author pushes: it wakes, and plan puts it back in its lane.
+    b.rules([b.syncRule(prNode(5, B, { author: "someone", comments: [mine] }))]);
+    b.runBank(["sync"]);
+    assert.equal(b.entry(5).note, `woke: new push ${B.slice(0, 12)}`);
+    b.cache("rereview.tsv", b.rereviewRow(5, { bucket: "RE-REVIEW", head: B }));
+    assertIn("PREPARE 5 lane=rereview", b.runBank(["plan"]).stdout);
   });
 
   test("hold screen sets the author and 48 hours", () => {

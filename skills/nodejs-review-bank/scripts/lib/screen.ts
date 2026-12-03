@@ -21,14 +21,16 @@ export type PrInfo = {
   headRefOid: string;
   labels?: { name: string }[];
   files?: { path: string }[];
-  commits?: { messageBody?: string | null }[];
+  commits?: { messageBody?: string | null; committedDate?: string | null }[];
   updatedAt?: string;
   isDraft?: boolean;
   state?: string;
 };
 
-// discussion.json (routing.ts), for the fields the screen reads.
-type DiscussionItem = { author?: string | null; association?: string | null; body?: string | null };
+// discussion.json (routing.ts), for the fields the screen and the merge check read.
+type DiscussionItem = {
+  author?: string | null; association?: string | null; body?: string | null; at?: string | null; url?: string | null;
+};
 export type Discussion = { comments?: DiscussionItem[]; reviews?: DiscussionItem[]; [key: string]: unknown };
 
 type Signals = {

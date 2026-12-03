@@ -7,7 +7,7 @@ import {
   REFRESH_MINUTES, REFRESH_RETRY_HOURS, REFRESH_RETRY_MAX_HOURS,
 } from "./config.ts";
 import {
-  ACTIVE, type Entry, LANE_OF_BUCKET, LANES, actedHead, entries, hasValue, isUserDisposition, rankKey,
+  ACTIVE, BY_HAND, type Entry, LANE_OF_BUCKET, LANES, actedHead, entries, hasValue, isUserDisposition, rankKey,
 } from "./entry.ts";
 import { graphql, me } from "./github.ts";
 import { describeWait, wakeConditions } from "./holds.ts";
@@ -100,7 +100,7 @@ function refreshRetryAt(attempt: Partial<QueueAttempt>): number | null {
 // same count plan uses, so it needs no candidate data).
 function roomNow(target: number): number {
   const es = entries();
-  const active = es.filter((e) => ACTIVE.has(e.state) && e.state !== "stale" && e.lane !== "screen");
+  const active = es.filter((e) => ACTIVE.has(e.state) && e.state !== "stale" && !BY_HAND.has(e.lane));
   const stale = es.filter((e) => e.state === "stale");
   return Math.max(0, target - active.length - stale.length);
 }
@@ -333,8 +333,8 @@ export function plan(target = BANK_TARGET, showAll = false): [string[], string] 
   const bank = new Map(entries().map((e) => [e.pr, e]));
   const byRank = sortBy(bank.values(), rankKey);
   const ci = readCi();
-  // Screen entries need no preparation, so they don't use the bank's room.
-  const active = [...bank.values()].filter((e) => ACTIVE.has(e.state) && e.state !== "stale" && e.lane !== "screen");
+  // Screen and conflict entries need no preparation, so they don't use the bank's room.
+  const active = [...bank.values()].filter((e) => ACTIVE.has(e.state) && e.state !== "stale" && !BY_HAND.has(e.lane));
   const lines = byRank.filter((e) => e.state === "stale").map((e) => `PREPARE ${e.pr} lane=${e.lane} (stale: re-prepare)`);
   const room = Math.max(0, target - active.length - lines.length);
   const fresh: Candidate[] = [], skipped: [Candidate, string][] = [];
@@ -371,6 +371,8 @@ export function plan(target = BANK_TARGET, showAll = false): [string[], string] 
       .map((e) => `WAIT ${e.pr} lane=${e.lane} ${describeWait(e)}${hasValue(e.note) ? `  (${e.note})` : ""}`));
     lines.push(...byRank.filter((e) => e.lane === "screen" && (e.state === "ready" || e.state === "presented"))
       .map((e) => `SCREEN ${e.pr} ${e.state} ${e.screen || "-"}  ${clip(e.title, 60)}`));
+    lines.push(...byRank.filter((e) => e.lane === "conflict" && (e.state === "ready" || e.state === "presented"))
+      .map((e) => `CONFLICT ${e.pr} ${e.state} ${e.note}  ${clip(e.title, 60)}`));
   }
   const counts = LANES.map((l) => [fresh.filter((c) => c.lane === l).length, l] as const)
     .filter(([k]) => k).map(([k, l]) => `${k} ${l}`).join(", ");

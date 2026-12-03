@@ -100,7 +100,7 @@ Surface process state with the code:
 
 - **CI failing or pending:** name the failing job. `node-test-pull-request` is usually the gate, plus lint and `needs-ci`.
 - **Out of date with base:** `mergeStateStatus: BEHIND` (`pr.json`).
-- **Conflicts:** `mergeable: CONFLICTING`. GitHub computes it lazily, so `UNKNOWN` is common; `git merge-tree --write-tree upstream/main refs/review-bank/<pr>` settles it.
+- **Conflicts:** `mergeable: CONFLICTING`. GitHub computes it lazily, so `UNKNOWN` is common; `merge.json` settles it, from `git merge-tree --write-tree upstream/main refs/review-bank/<pr>` at prefetch. A PR that conflicted there gets no review (see [Merge conflicts](../SKILL.md#merge-conflicts)).
 
 ### Read the PR's code
 

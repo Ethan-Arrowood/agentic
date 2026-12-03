@@ -3,9 +3,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DOSSIER, LEASE_MINUTES, NAME, OWNER } from "./config.ts";
-import { type Entry, LANE_OF_BUCKET, entries, finish, load, save } from "./entry.ts";
+import { BY_HAND, type Entry, LANE_OF_BUCKET, entries, finish, load, save } from "./entry.ts";
 import { graphql, me } from "./github.ts";
-import { type WaitFor, describeWait, hold, screenConditions, wake, wakeConditions } from "./holds.ts";
+import { type WaitFor, conflictConditions, describeWait, hold, screenConditions, wake, wakeConditions } from "./holds.ts";
 import { entryLock } from "./lock.ts";
 import { ciAt, ciResult, landingAt, readCi } from "./queue.ts";
 import { closeBody } from "./screen.ts";
@@ -140,6 +140,13 @@ function syncEntry(e: Entry, d: SyncNode | null, rereview: Map<string, string[]>
     hold(e, screenConditions(e, author, d.headRefOid, acted.at), acted.at, "screen: waiting for the author");
     return [`  ${n}: ${acted.disposition}, waiting ${describeWait(e)}`];
   }
+  if (acted && e.lane === "conflict" && !acted.disposition.startsWith("approved") &&
+    !acted.disposition.startsWith("changes-requested")) {
+    // The user asked the author to rebase: wait for a push or a reply.
+    Object.assign(e, { disposition: acted.disposition, disposition_at: acted.at });
+    hold(e, conflictConditions(author || e.author, d.headRefOid, acted.at), acted.at, "conflict: waiting for a rebase");
+    return [`  ${n}: ${acted.disposition}, waiting ${describeWait(e)}`];
+  }
   if (acted) {
     const { disposition, at, reviewed } = acted;
     e.acted_head = reviewed || e.head;
@@ -164,8 +171,9 @@ function syncEntry(e: Entry, d: SyncNode | null, rereview: Map<string, string[]>
   }
   // The lane changes only for an entry still open. A finished entry keeps
   // the lane it was prepared in, which plan compares with the candidate's.
+  // Screen and conflict entries keep their lane until the user acts.
   const lane = LANE_OF_BUCKET.get(rereview.get(n)?.[0] ?? "");
-  if (lane) e.lane = lane;
+  if (lane && !BY_HAND.has(e.lane)) e.lane = lane;
   const log: string[] = [];
   if (["ready", "needs-run", "presented"].includes(e.state) && e.head !== d.headRefOid) {
     e.note = `head moved from ${e.head.slice(0, 12)} while ${e.state}`;

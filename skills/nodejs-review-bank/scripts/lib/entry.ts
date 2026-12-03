@@ -5,9 +5,12 @@ import { DOSSIER, LOCKS, PRS } from "./config.ts";
 import { running } from "./lock.ts";
 import { die, git, iso, lines, now, parseIso, readText, removeTree, splitOnce, writeAtomic } from "./util.ts";
 
-// screen: PRs that failed the automation screen or were unclear. The user
-// handles them by hand; they need no preparing agent, so they come first.
-export const LANES: readonly string[] = ["screen", "rereview-asap", "rereview", "cq", "fresh", "pinged", "labeled", "fresh-checked", "skip"];
+// screen: PRs that failed the automation screen or were unclear. conflict:
+// PRs that don't merge with their base. The user handles them by hand;
+// they need no preparing agent, so they come first.
+export const LANES: readonly string[] = ["screen", "conflict", "rereview-asap", "rereview", "cq", "fresh", "pinged", "labeled", "fresh-checked", "skip"];
+// Lanes whose entries need no session and don't count toward BANK_TARGET.
+export const BY_HAND: ReadonlySet<string> = new Set(["screen", "conflict"]);
 // The re-review lane's buckets (routing.ts's rereviewTsv) that make a candidate.
 export const LANE_OF_BUCKET = new Map([["RE-REVIEW-ASAP", "rereview-asap"], ["RE-REVIEW", "rereview"], ["CQ-CANDIDATE", "cq"]]);
 export const STATES: readonly string[] = ["presented", "ready", "needs-run", "stale", "preparing", "waiting", "done"];

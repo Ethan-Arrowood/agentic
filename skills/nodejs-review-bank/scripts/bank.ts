@@ -12,6 +12,7 @@ import { plan } from "./lib/queue.ts";
 import { discussion } from "./lib/routing.ts";
 import { SESSION_USAGE, sessionCmd } from "./lib/sessions.ts";
 import { slotCmd } from "./lib/slots.ts";
+import { sweepCmd } from "./lib/sweep.ts";
 import { sync } from "./lib/sync.ts";
 import { markActive, tickBackedOff, tickCmd } from "./lib/tick.ts";
 import { BankError, die, print, printErr } from "./lib/util.ts";
@@ -51,6 +52,10 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts session close <pr>              stop it, so the bank can use the session again
   bank.ts session archive <pr> [--delete] mark the session archived and stop it; --delete removes transcripts
   bank.ts session cost [--days N]         what sessions cost (default the last 7 days)
+  bank.ts sweep [--batch N]               the cleanup sweep: the oldest open networking PRs whose
+                                          authors went quiet, as stalled targets and collaborator-parked
+  bank.ts sweep mark <pr> stalled|pinged|kept|reviewed|closed   record what you did; it returns on a push
+                                          (closed: if it's reopened)
   bank.ts image prune                     remove free slots' out/ volumes for unused images
 
 Env: NODE_REVIEW_BANK (bank dir), BANK_PROFILE (full or lean; overrides the
@@ -70,7 +75,8 @@ TICK_BACKOFF_BASE_MINUTES (the loop's cadence; default 20) and
 TICK_BACKOFF_MAX_MINUTES (cap on the no-change backoff; default 240, 0 turns
 it off), SESSION_CMD (default claude), SESSION_MODEL, SESSION_TIMEOUT_MINUTES
 (per session turn; default 60), SESSION_MAX_TOKENS (a longer earlier session
-is not resumed; default 200000), SESSION_TOOLS (more allowed tools).
+is not resumed; default 200000), SESSION_TOOLS (more allowed tools), SWEEP_LABELS (the labels the sweep lists),
+SWEEP_SLEEP (seconds between its label lists; default 10).
 `;
 
 // The argument at i. A missing one exits 1, as it always has.
@@ -106,7 +112,7 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
   }
-  if (["tick", "next", "sync", "plan", "prefetch", "discussion"].includes(cmd)) me();
+  if (["tick", "next", "sync", "plan", "prefetch", "discussion", "sweep"].includes(cmd)) me();
   if (["sync", "present", "next", "prefetch", "put", "set", "hold", "unhold", "session"].includes(cmd)) markActive();
   switch (cmd) {
     case "tick":
@@ -169,6 +175,9 @@ async function main(argv: string[]): Promise<void> {
     case "session":
       if (!args.length) die(`usage: ${SESSION_USAGE}`, 2);
       await sessionCmd(args);
+      break;
+    case "sweep":
+      sweepCmd(args);
       break;
     case "image":
       imageCmd(args);

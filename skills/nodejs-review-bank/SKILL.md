@@ -1,10 +1,10 @@
 ---
 name: nodejs-review-bank
-description: Keeps a bank of prepared, verified nodejs/node reviews on disk, so the user can sit down and work through them one at a time. A loop of ticks refreshes the team queue and re-review lane, prunes landed or already-reviewed PRs, prepares each new review in its own headless agent session (with parallel build slots), and reads the user's dispositions back from GitHub. Never posts to GitHub. Use when the user wants a review bank, wants node reviews prepared in the background, or says they're ready to work through prepared node reviews.
+description: Keeps a bank of prepared, verified nodejs/node reviews on disk, so the user can work through them one at a time. It finds the PRs nodejs-github-bot routed to the user's teams and a re-review lane of PRs they already reviewed, prunes landed or already-reviewed PRs, prepares each review in its own headless agent session, and reads the user's dispositions back from GitHub. The full profile runs a loop of ticks with parallel build slots; the lean profile prepares one PR ahead on request. Also runs a cleanup sweep for stalled networking PRs. Never posts to GitHub. Use when the user wants a review bank or node reviews prepared in the background, says "node review queue" or asks what node PRs to review, says they're ready to work through prepared node reviews, or wants to clean up stalled or abandoned networking PRs.
 metadata:
   author: Ethan Arrowood
   tags: nodejs, github, code-review, pull-requests, workflow, background
-  version: 0.4.0
+  version: 0.5.0
 allowed-tools:
   - Bash
   - Read
@@ -307,17 +307,17 @@ Slots always build with QUIC: `bank.ts` sets `QUIC=1` for every command it runs,
 Run recipes, from the slot's checkout:
 
 - **Crash or fix:** `repro.sh <pr> <test-path> [runs]`.
-- **A test the PR adds:** `repro.sh` reports `MODULE_NOT_FOUND` on main, because the file isn't there. To show it fails on main, copy it into the slot's ignored `.claude/tmp/`, fix its relative requires, and run it against main's `lib/`:
+- **A test the PR adds:** `repro.sh` reports `MODULE_NOT_FOUND` on main, because the file isn't there. To show it fails on main, copy it into the slot's ignored `.review-tmp/` (`slot acquire` creates it; Claude Code refuses session writes under `.claude/`), fix its relative requires, and run it against main's `lib/`:
   ```bash
-  git show refs/review-bank/<pr>:test/parallel/test-foo.js | sed "s#require('\.\./#require('../../test/#g" > .claude/tmp/test-foo.js
-  <nodejs-contribute>/scripts/devc.sh run out/Release/node .claude/tmp/test-foo.js
+  git show refs/review-bank/<pr>:test/parallel/test-foo.js | sed "s#require('\.\./#require('../test/#g" > .review-tmp/test-foo.js
+  <nodejs-contribute>/scripts/devc.sh run out/Release/node .review-tmp/test-foo.js
   ```
 - **A PR that only changes existing `lib/*.js` files:** no rebuild needed, since the binary loads `lib/` from disk. Write the PR's version into the file in place, run, then restore. Never `git apply`: it replaces the file, and the container's bind mount then fails with "Cannot load externalized builtin". If `main` changed the file since the PR's merge base, merge first:
   ```bash
-  git show "$(git merge-base main refs/review-bank/<pr>)":lib/foo.js > .claude/tmp/base.js
-  git show refs/review-bank/<pr>:lib/foo.js > .claude/tmp/pr.js
-  git merge-file -p lib/foo.js .claude/tmp/base.js .claude/tmp/pr.js > .claude/tmp/patched.js
-  cat .claude/tmp/patched.js > lib/foo.js
+  git show "$(git merge-base main refs/review-bank/<pr>)":lib/foo.js > .review-tmp/base.js
+  git show refs/review-bank/<pr>:lib/foo.js > .review-tmp/pr.js
+  git merge-file -p lib/foo.js .review-tmp/base.js .review-tmp/pr.js > .review-tmp/patched.js
+  cat .review-tmp/patched.js > lib/foo.js
   # run the test, then restore:
   git checkout -- lib/foo.js
   ```
@@ -360,6 +360,31 @@ When the user says they're ready ("next review", "show me the bank"):
 The loop keeps running meanwhile. While an entry is presented, a tick reports in one line at most, and never presents.
 
 On request, give the session roll-up from `bank.ts list --all`, grouped by disposition, as in [Session roll-up](references/review.md#session-roll-up).
+
+## Cleanup sweep
+
+A wider net for backlog cleanup: open networking PRs whose authors went quiet, so the user can apply `stalled` or ping the author. Separate from reviewing, and read-only like everything else: the user applies every label and posts every comment.
+
+```bash
+scripts/bank.ts sweep [--batch N]                 # the oldest N (30) not swept yet
+scripts/bank.ts sweep mark <pr> stalled|pinged|kept|reviewed|closed
+```
+
+`sweep`:
+
+1. Lists open, non-draft PRs not by the user with a networking label (`net http https http2 quic dgram tls dns stream`, `SWEEP_LABELS`), one label at a time, `SWEEP_SLEEP` (10) seconds apart. PRs already labeled `stalled` are counted and skipped: the automation owns them.
+2. Reads every open PR that isn't in the ledger (or was found active over 30 days ago), measures each author's last activity: their last commit or their last comment. Never `updatedAt`: bot and label sweeps and collaborators' comments keep it recent on PRs whose author left years ago. Activity within 6 months makes a PR active, and it's checked again after 30 days.
+3. Splits the rest by the author's association, and prints two lists, oldest first. Never merge them:
+   - 🧹 **Stalled targets:** `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`, or `NONE`. An external author, almost certainly gone. Age alone satisfies the "check whether they intend to continue" courtesy.
+   - 🤝 **Collaborator-parked:** `MEMBER`, `COLLABORATOR`, or `OWNER`. A core contributor who may have parked the work on purpose (a `semver-major` waiting for a release window, or a `review wanted` PR). Don't treat it as abandoned. Suggest a light "still pursuing this?" ping instead.
+
+First, `🏷️` lists PRs the user labeled `stalled` before whose label was removed since, while the author stayed silent. node's `close-stalled` workflow sometimes drops the label, which leaves the PR open with nothing to show for the earlier pass. These are the cheapest to finish: re-label or close. The sweep reads them from each PR's label history, so it finds them even without a ledger entry. A PR whose author came back after the label was removed is treated like any other.
+
+Badges: `⏳ <N>y` since the author's last activity, `⚔️ CONFLICTING`, `⚠️ CI` (the head's checks failed), and `🔁 REVIVED` for a PR the user handled whose author has pushed since.
+
+Closing is a valid outcome, not only labeling: collaborators may close PRs that aren't moving, and closing is the quicker route for a 🏷️ PR whose label the automation already removed once, or for spam. Record it with `sweep mark <pr> closed`. A closed PR leaves the sweep, and comes back as `🔁 REOPENED` if it's reopened. In a review, closing needs no command: the next `sync` reads the close from GitHub and finishes the entry as `closed`.
+
+Present one PR's action at a time, as in [Stop and wait](references/review.md#stop-and-wait), and apply [Abandoned or stalled PRs](references/review.md#abandoned-or-stalled-prs) for the policy and etiquette. When the user says what they did, record it with `sweep mark`. The ledger, `sweep.json` in the bank directory, keeps it at the head the sweep saw, so the PR stays out until its author pushes. The full set is 80 or more PRs: say how many were found and triaged, and offer the next batch.
 
 ## Per-tool settings
 

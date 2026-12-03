@@ -1,13 +1,15 @@
 // sync: read open entries back from GitHub. Records the user's actions,
 // prunes landed, closed, and draft PRs, wakes holds, and marks stale reviews.
-import { LEASE_MINUTES, NAME, OWNER } from "./config.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { DOSSIER, LEASE_MINUTES, NAME, OWNER } from "./config.ts";
 import { type Entry, LANE_OF_BUCKET, entries, finish, load, save } from "./entry.ts";
 import { graphql, me } from "./github.ts";
 import { type WaitFor, describeWait, hold, screenConditions, wake, wakeConditions } from "./holds.ts";
 import { entryLock } from "./lock.ts";
-import { ciAt, landingAt, readCi } from "./queue.ts";
+import { ciAt, ciResult, landingAt, readCi } from "./queue.ts";
 import { closeBody } from "./screen.ts";
-import { MINUTE, iso, now, parseIso, readTsv } from "./util.ts";
+import { MINUTE, iso, lines, now, parseIso, readText, readTsv } from "./util.ts";
 
 type Login = { login: string } | null;
 
@@ -133,8 +135,10 @@ function syncEntry(e: Entry, d: SyncNode | null, rereview: Map<string, string[]>
   if (acted) {
     const { disposition, at, reviewed } = acted;
     e.acted_head = reviewed || e.head;
-    // An approval at the head leaves nothing to do until the PR can land.
-    const gates = disposition.startsWith("approved") && reviewed === d.headRefOid ? landingGates(d, n) : {};
+    // An approval at the head leaves nothing to do until the PR can land,
+    // unless it already has commit-queue: then the queue lands it.
+    const queued = d.labels.nodes.some((l) => l.name === "commit-queue");
+    const gates = !queued && disposition.startsWith("approved") && reviewed === d.headRefOid ? landingGates(d, n) : {};
     if (Object.keys(gates).length) {
       Object.assign(e, { disposition, disposition_at: at });
       hold(e, { reviews: "1", push: reviewed!.slice(0, 12), ...gates }, at, "approved; waiting until it can land");
@@ -198,14 +202,22 @@ function myActions(d: SyncNode, since: number): { disposition: string; at: strin
 }
 
 // The landing gates still closed at the PR's head, as wake conditions:
-// the landing wait, and green CI from the cq CI cache.
+// the landing wait, and green CI. CI comes from the cq CI cache, which
+// covers cq candidates, else from the dossier's ci.txt, read at prefetch.
 function landingGates(d: SyncNode, pr: string): WaitFor {
   const gates: WaitFor = {};
   const at = landingAt(d.createdAt, d.labels.nodes.map((l) => l.name));
   if (at !== null && at > now()) gates.landing = iso(at);
-  const r = readCi()[pr];
+  const r = readCi()[pr] ?? dossierCi(pr);
   if (!(ciAt(r, d.headRefOid) && r.ok)) gates.ci = "";
   return gates;
+}
+
+// The dossier's ci.txt as a CI result, or undefined.
+function dossierCi(pr: string): ReturnType<typeof ciResult> | undefined {
+  const p = path.join(DOSSIER, pr, "ci.txt");
+  if (!fs.existsSync(p)) return undefined;
+  return ciResult(lines(readText(p).trim())[0] ?? "", "");
 }
 
 // Which of a waiting entry's wake conditions have happened.

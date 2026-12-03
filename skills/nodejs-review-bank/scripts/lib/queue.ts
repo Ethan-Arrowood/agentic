@@ -193,6 +193,12 @@ export function refreshRereview(): string {
   return `${lines(tsv).length} reviewed PRs`;
 }
 
+// A ci-status.sh line as a result: green only with CI=SUCCESS on the head.
+export function ciResult(line: string, at: string): CiResult {
+  const head = /\[head ([0-9a-f]{7,40})\]/.exec(line)?.[1] ?? "";
+  return { head, line, at, ok: line.includes("CI=SUCCESS") && line.includes("HEAD-MATCH") };
+}
+
 export function readCi(): Partial<Record<string, CiResult>> {
   return readCacheJson<Record<string, CiResult>>("ci.json");
 }
@@ -235,9 +241,7 @@ export function refreshCqCi(): string {
   const checks = todo.slice(0, CQ_CI_PER_TICK);
   for (const c of checks) {
     const r = run([path.join(NC, "ci-status.sh"), c.pr], { env: ENV, stderr: "stdout" });
-    const line = lines(r.stdout.trim())[0] ?? "no output";
-    const head = /\[head ([0-9a-f]{7,40})\]/.exec(line)?.[1] ?? "";
-    ci[c.pr] = { head, line, at: iso(now()), ok: line.includes("CI=SUCCESS") && line.includes("HEAD-MATCH") };
+    ci[c.pr] = ciResult(lines(r.stdout.trim())[0] ?? "no output", iso(now()));
   }
   writeCacheJson("ci.json", ci);
   const waiting = todo.length - checks.length;

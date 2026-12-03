@@ -13,7 +13,7 @@ Rules:
   repro.sh only as `{{exec}} devc.sh <args>` or `{{exec}} repro.sh <args>`: that runs them in the
   slot's checkout, which you can't cd into, with QUIC=1 (slots always build with QUIC). Paths in their
   arguments are relative to the checkout.
-  Write files there (such as .claude/tmp/) with the Write tool, and use git -C <slot path> for git.
+  Write scratch files in its .review-tmp/ with the Write tool (writes under .claude/ are refused), and use git -C <slot path> for git.
   Follow the nodejs-review-bank skill's run recipes (its "Slots" section) that way.
 - Read discussion only from discussion.json. Cite file:line for code claims. Cite dossier facts by
   file and field, or by author and time. ci.txt wins over older CI comments. GitHub Actions results

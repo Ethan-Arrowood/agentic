@@ -24,7 +24,12 @@ Node.js has no direct reviewer assignments. `nodejs-github-bot` does two things:
   ```
 - Applies subsystem labels from the `<subsystem>:` prefix in the PR title and commits (a `http2: …` title gets the `http2` label).
 
-A PR is relevant when the bot comment lists a team the user is in. Mentions and labels don't map 1:1. A PR can mention `@nodejs/http` and `@nodejs/net` but carry only `http2`. The bot may also list teams the user isn't in alongside ones they are. The bank's team queue keeps a PR only when the bot's checkbox list includes one of the user's teams; a human mention isn't a request.
+A PR is relevant when it asks a team the user is in for review. Mentions and labels don't map 1:1. A PR can mention `@nodejs/http` and `@nodejs/net` but carry only `http2`. The bot may also list teams the user isn't in alongside ones they are.
+
+The bot builds its list from `.github/CODEOWNERS`, which doesn't cover every team. For a team it never lists (on 2026-11-30, `fs`, `undici`, `web-server-frameworks`, and `wintercg`), a mention by hand is the only request a PR gets. So the bank's team queue sorts each of the user's teams on a PR into:
+
+- **unchecked** or **checked:** the bot's checkbox list includes it.
+- **pinged:** the bot didn't list it, but someone mentioned it in the PR body or a comment. Quoted lines and the user's own mentions don't count. A pinged team is treated as unchecked, since there's no box to say it's satisfied, and ranks in its own `pinged` lane after `fresh`.
 
 The re-review lane finds open PRs the user reviewed (`reviewed-by:`, which finds the user's own past reviews and isn't the prohibited assignment search) and compares the commit of their latest decisive review with the head:
 

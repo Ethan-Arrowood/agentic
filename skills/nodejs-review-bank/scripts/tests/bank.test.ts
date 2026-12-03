@@ -231,6 +231,12 @@ function prNode(n: number, head: string, { state = "OPEN", reviews = [] as Obj[]
   };
 }
 
+/** Comments as `gh api --paginate .../comments --jq '.[] | {user: .user.login, body}'` prints them. */
+function comments(...posts: [string, string][]): string {
+  return posts.map(([user, body]) => JSON.stringify({ user, body }) + "\n").join("");
+}
+const botComments = (body: string) => comments(["nodejs-github-bot", body]);
+
 const WELCOME = "Welcome to Node.js, and thank you for your first contribution!\n\n> [!CAUTION]\n"
   + "> AgentScan found account activity patterns that may be consistent with automation.";
 
@@ -312,7 +318,7 @@ class BankTest {
     const { queue, reviewed } = this.routingRules;
     // With no queue or reviewed PRs set, their searches find nothing.
     writeText(path.join(this.fake, "rules.json"), JSON.stringify([...rules, ...queue, ...reviewed,
-      { match: ["search/issues", "in:comments"], stdout: "" },
+      { match: ["search/issues", "in:body,comments"], stdout: "" },
       { match: ["search/issues", "reviewed-by:"], stdout: "" }]));
   }
 
@@ -321,9 +327,9 @@ class BankTest {
     const rows = splitlines(tsv).filter(Boolean).map((l) => l.split("\t"));
     const teams = (v: string | undefined) => (!v || v === "-" ? [] : v.split(","));
     this.routingRules.queue = [
-      { match: ["search/issues", "in:comments"], stdout: rows.map((r) => r[0]).join("\n") + "\n" },
-      ...rows.map((r) => ({ match: ["--paginate", `issues/${r[0]}/comments`], stdout: "Review requested:\n\n"
-        + [...teams(r[1]).map((t) => `- [ ] @nodejs/${t}`), ...teams(r[2]).map((t) => `- [x] @nodejs/${t}`)].join("\n") + "\n" })),
+      { match: ["search/issues", "in:body,comments"], stdout: rows.map((r) => r[0]).join("\n") + "\n" },
+      ...rows.map((r) => ({ match: ["--paginate", `issues/${r[0]}/comments`], stdout: botComments("Review requested:\n\n"
+        + [...teams(r[1]).map((t) => `- [ ] @nodejs/${t}`), ...teams(r[2]).map((t) => `- [x] @nodejs/${t}`)].join("\n") + "\n") })),
     ];
     this.rules(this.userRules);
   }
@@ -2224,19 +2230,39 @@ describe("routing", { concurrency: 1 }, () => {
   beforeEach(() => { b = new BankTest(); });
   afterEach(() => { b.cleanup(); });
 
-  test("the team queue keeps only the bot's checkboxes for the user's teams", () => {
+  test("the team queue sorts the user's teams into unchecked, checked, and pinged", () => {
     b.rules([
-      { match: ["search/issues", '"@nodejs/http"'], stdout: "10\n11\n" },
+      { match: ["search/issues", '"@nodejs/http"'], stdout: "10\n11\n13\n14\n" },
       { match: ["search/issues", '"@nodejs/net"'], stdout: "11\n12\n" },
-      { match: ["issues/10/comments"], stdout: "Review requested:\n\n- [ ] @nodejs/http\n- [x] @nodejs/net\n- [ ] @nodejs/tsc\n" },
-      { match: ["issues/11/comments"], stdout: "Review requested:\n\n- [x] @nodejs/http\n" },
-      // A human mentioned @nodejs/net on 12; the bot asked no team.
-      { match: ["issues/12/comments"], stdout: "" },
+      // A ping for a team the bot listed adds nothing.
+      { match: ["issues/10/comments"], stdout: comments(
+        ["nodejs-github-bot", "Review requested:\n\n- [ ] @nodejs/http\n- [x] @nodejs/net\n- [ ] @nodejs/tsc\n"],
+        ["someone", "cc @nodejs/http"]) },
+      { match: ["issues/11/comments"], stdout: botComments("Review requested:\n\n- [x] @nodejs/http\n") },
+      // No bot list on 12: a person pinged @nodejs/net (and a team the user isn't in).
+      { match: ["issues/12/comments"], stdout: comments(["author", "/cc @nodejs/net @nodejs/tsc"]) },
+      // 13's comments ping only by the user and in a quote, so its body is read.
+      { match: ["issues/13/comments"], stdout: comments(["me", "@nodejs/net PTAL"], ["other", "> @nodejs/net\nagreed"]) },
+      { match: ["issues/13", "--jq"], stdout: JSON.stringify({ user: "author", body: "Fixes a bug.\n\ncc @nodejs/http" }) },
+      // 14 asks no team anywhere.
+      { match: ["issues/14/comments"], stdout: "" },
+      { match: ["issues/14", "--jq"], stdout: JSON.stringify({ user: "author", body: null }) },
       { match: ["graphql", "files(first:100)"], stdout: { data: { repository: {} } } },
     ]);
     const out = b.runBank(["tick", "--refresh"]).stdout;
-    assertIn("team queue: 2 PRs", out);
-    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")), "10\thttp\tnet\n11\t-\thttp\n");
+    assertIn("team queue: 4 PRs", out);
+    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")),
+      "10\thttp\tnet\t-\n11\t-\thttp\t-\n12\t-\t-\tnet\n13\t-\t-\thttp\n");
+  });
+
+  test("a pinged team ranks in its own lane after fresh", () => {
+    b.cache("queue.tsv", "5\t-\t-\tnet\n6\thttp\t-\t-\n7\t-\thttp\t-\n");
+    const meta = (n: number) => ({ title: `PR ${n}`, draft: false, state: "OPEN", updated: ago({ hours: n }),
+      head: A, author: "someone", paths: ["lib/net.js"] });
+    b.cache("candidates.json", JSON.stringify({ 5: meta(5), 6: meta(6), 7: meta(7) }));
+    const out = b.runBank(["plan", "--all"]).stdout;
+    assert.match(out, /PREPARE 6 lane=fresh [^\n]*\nPREPARE 5 lane=pinged [^\n]*\nPREPARE 7 lane=fresh-checked/);
+    assertIn("1 fresh, 1 pinged, 1 fresh-checked", out);
   });
 
   test("a failed search makes the queue incomplete and keeps the previous rows", () => {
@@ -2244,12 +2270,12 @@ describe("routing", { concurrency: 1 }, () => {
     b.rules([
       { match: ["search/issues", '"@nodejs/net"'], rc: 1, stderr: "HTTP 502" },
       { match: ["search/issues", '"@nodejs/http"'], stdout: "10\n" },
-      { match: ["issues/10/comments"], stdout: "- [ ] @nodejs/http\n" },
+      { match: ["issues/10/comments"], stdout: botComments("- [ ] @nodejs/http\n") },
       { match: ["graphql", "files(first:100)"], stdout: { data: { repository: {} } } },
     ]);
     const out = b.runBank(["tick", "--refresh"]).stdout;
     assert.match(out, /team queue: INCOMPLETE \(failed calls: search:net\)/);
-    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")), "9\tnet\t-\n10\thttp\t-\n");
+    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")), "9\tnet\t-\n10\thttp\t-\t-\n");
     assert.ok(!exists(path.join(b.bank, "cache", "queue.stamp")));
   });
 

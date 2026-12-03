@@ -1,7 +1,7 @@
 // Offline tests for bank.ts. Run from scripts/: node --test tests/
 //
 // Each test gets a temporary bank, a fake
-// gh on PATH (fake_gh.py), stub sibling scripts (devc.sh is fake_devc.py), a
+// gh on PATH (fake_gh.ts), stub sibling scripts (devc.sh is fake_devc.ts), a
 // Docker Hub response read from a file, and, where needed, a temporary git
 // clone with an upstream. Nothing here touches the network, a container
 // engine, or the real bank.
@@ -59,6 +59,13 @@ function readText(p: string): string {
 
 function writeText(p: string, s: string): void {
   fs.writeFileSync(p, s);
+}
+
+// Installs a fake under an extensionless name, such as `gh`. Node strips types
+// only from `.ts` files, so the fake runs through a shell shim.
+function fakeShim(fake: string, dest: string): void {
+  writeText(dest, `#!/bin/sh\nexec "${process.execPath}" "${path.join(HERE, fake)}" "$@"\n`);
+  fs.chmodSync(dest, 0o755);
 }
 
 function exists(p: string): boolean {
@@ -269,8 +276,7 @@ class BankTest {
     fs.mkdirSync(this.fake);
     const fakebin = path.join(this.tmp, "bin");
     fs.mkdirSync(fakebin);
-    fs.copyFileSync(path.join(HERE, "fake_gh.py"), path.join(fakebin, "gh"));
-    fs.chmodSync(path.join(fakebin, "gh"), 0o755);
+    fakeShim("fake_gh.ts", path.join(fakebin, "gh"));
     // `git node` runs git-node from PATH: log the call and whether the gh shim's lock is held,
     // and print FAKE_NCU_OUT to stderr like ncu's report.
     writeText(path.join(fakebin, "git-node"),
@@ -283,12 +289,9 @@ class BankTest {
     fs.mkdirSync(this.nc);
     writeText(path.join(this.nc, "ci-status.sh"),
       '#!/bin/zsh\necho "#$1: ${FAKE_CI:-CI=SUCCESS  job=1  HEAD-MATCH}  [head ${FAKE_CI_HEAD:-aaaaaaaaaaaa}]"\n');
-    fs.copyFileSync(path.join(HERE, "fake_devc.py"), path.join(this.nc, "devc.sh"));
-    fs.copyFileSync(path.join(HERE, "fake_claude.py"), path.join(fakebin, "claude"));
-    fs.chmodSync(path.join(fakebin, "claude"), 0o755);
-    for (const p of [path.join(this.nc, "ci-status.sh"), path.join(this.nc, "devc.sh")]) {
-      fs.chmodSync(p, 0o755);
-    }
+    fakeShim("fake_devc.ts", path.join(this.nc, "devc.sh"));
+    fakeShim("fake_claude.ts", path.join(fakebin, "claude"));
+    fs.chmodSync(path.join(this.nc, "ci-status.sh"), 0o755);
     this.hub = path.join(this.tmp, "hub.json");
     this.env = {
       ...process.env, NODE_REVIEW_BANK: this.bank, FAKE_GH_DIR: this.fake,
@@ -566,7 +569,7 @@ class BankTest {
     assert.fail(`timed out waiting for ${what}`);
   }
 
-  /** fake_devc.py state. slots maps a slot name (from makeSlots) to its fields. */
+  /** fake_devc.ts state. slots maps a slot name (from makeSlots) to its fields. */
   devcState({ image = null as Obj | null, slots = null as Obj | null, ...extra }: Obj = {}): void {
     const img = { image_id: "1".repeat(12), image_digests: "docker.io/nodejs/devcontainer@sha256:old",
       image_created: "2026-11-19 03:59:40.160578228 +0000 UTC", ...(image || {}) };
@@ -591,7 +594,7 @@ class BankTest {
     }).filter(([, k]) => cmd === null || cmd === k).map(([c, k]) => [path.basename(c), k]);
   }
 
-  /** The real devc.sh against fake_engine.py, in a scratch checkout. */
+  /** The real devc.sh against fake_engine.ts, in a scratch checkout. */
   runDevc(cmd: string, state: Obj, check = true): [Proc, Record<string, string>] {
     const co = path.join(this.tmp, "node");
     if (!exists(co)) {
@@ -601,7 +604,7 @@ class BankTest {
     writeText(path.join(this.fake, "state.json"), JSON.stringify(state));
     const p = runSync("bash", [path.join(NC_REAL, "devc.sh"), cmd], {
       cwd: co, timeout: 60,
-      env: { ...this.env, DEVC_ENGINE: path.join(HERE, "fake_engine.py"), FAKE_ENGINE_DIR: this.fake },
+      env: { ...this.env, DEVC_ENGINE: path.join(HERE, "fake_engine.ts"), FAKE_ENGINE_DIR: this.fake },
     });
     if (check) assert.equal(p.returncode, 0, p.stderr);
     return [p, Object.fromEntries(splitlines(p.stdout).filter((l) => l.includes("=")).map((l) => partition(l, "=")))];

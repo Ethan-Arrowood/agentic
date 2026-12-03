@@ -1,7 +1,7 @@
 // Holds: a waiting entry and what wakes it.
-import { SCREEN_HOURS } from "./config.ts";
+import { DEFER_DAYS, SCREEN_HOURS } from "./config.ts";
 import { type Entry, dropInputs, save } from "./entry.ts";
-import { HOUR, iso, now, parseIso } from "./util.ts";
+import { DAY, HOUR, iso, now, parseIso } from "./util.ts";
 
 // A waiting entry's wake conditions, stored in wait_for as
 // "reviews=1,push=<sha>,screen": reviews (a count of others' reviews), push
@@ -50,6 +50,12 @@ export function screenConditions(e: Entry, author: string | null, head: string, 
     until: iso(until),
     screen: "",
   };
+}
+
+// Wake conditions for a PR that conflicts with its base: the author pushes
+// or comments, or DEFER_DAYS pass. Others' reviews don't help.
+export function conflictConditions(author: string, head: string, since: string): WaitFor {
+  return { push: head.slice(0, 12), author, until: iso((parseIso(since) ?? now()) + DEFER_DAYS * DAY) };
 }
 
 // Move an entry to waiting and drop its inputs: on wake it is planned

@@ -243,6 +243,7 @@ type Node = {
   isMinimized: boolean;
   minimizedReason: string | null;
   body: string;
+  url?: string;
   state?: string;
   commit?: { oid: string } | null;
 };
@@ -253,7 +254,7 @@ type PrDiscussion = {
   reviewThreads: { totalCount: number; nodes: ThreadNode[] };
 };
 
-type Item = { author: string; association: string; at: string | null; status: string; body: string };
+type Item = { author: string; association: string; at: string | null; status: string; body: string; url: string | null };
 export type DiscussionJson = {
   pr: number;
   reviews: (Item & { state: string; commit: string })[];
@@ -301,7 +302,7 @@ function blockedLogins(nodes: Node[]): [Set<string>, string] {
 // the first 100 of each list; truncated names any list with more.
 export function discussion(prArg: string): DiscussionJson {
   const n = Number(prArg);
-  const who = "author{login} authorAssociation isMinimized minimizedReason body";
+  const who = "author{login} authorAssociation isMinimized minimizedReason body url";
   const repo = graphql<{ pullRequest: PrDiscussion | null }>(`query{repository(owner:"${OWNER}",name:"${NAME}"){` +
     `pullRequest(number:${n}){reviews(first:100){totalCount nodes{${who} state submittedAt commit{oid}}} ` +
     `comments(first:100){totalCount nodes{${who} createdAt}} ` +
@@ -319,7 +320,7 @@ export function discussion(prArg: string): DiscussionJson {
   const why = (x: Node) => (isBlocked(x) ? "org-blocked user" : `hidden as ${reason(x)}`);
   const item = (x: Node): Item => ({
     author: login(x), association: x.authorAssociation, at: x.createdAt ?? x.submittedAt ?? null,
-    status: x.isMinimized ? "resolved-context" : "active", body: x.body,
+    status: x.isMinimized ? "resolved-context" : "active", body: x.body, url: x.url ?? null,
   });
   const excluded = (kind: string, xs: Node[], where = "") =>
     xs.filter(hidden).map((x) => ({ kind, author: login(x), why: why(x), where }));

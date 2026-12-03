@@ -13,7 +13,7 @@ import {
   SESSION_MODEL, SESSION_TIMEOUT_MINUTES, SESSION_TOOLS, SESSIONS,
 } from "./config.ts";
 import { put, deferCmd } from "./commands.ts";
-import { type Entry, hasValue, load, parsePr, save, sessionPidFile, stopSession } from "./entry.ts";
+import { BY_HAND, type Entry, hasValue, load, parsePr, save, sessionPidFile, stopSession } from "./entry.ts";
 import { Flock, SlotLock, entryLock, running } from "./lock.ts";
 import { slots } from "./slots.ts";
 import { MINUTE, clip, die, iso, lines, now, print, readText, run, sleep, squash, writeText } from "./util.ts";
@@ -319,8 +319,8 @@ async function start(pr: string, slotName: string | null): Promise<void> {
   using lock = sessionLock(pr);
   refuseWhileOpen(pr);
   const e0 = load(pr) ?? die(`no entry for ${pr}; prefetch it first`);
+  if (BY_HAND.has(e0.lane)) die(`#${pr} is a ${e0.lane} entry; it needs no session`, 5);
   if (e0.state !== "preparing") die(`#${pr} is ${e0.state}, not preparing; prefetch it first`, 5);
-  if (e0.lane === "screen") die(`#${pr} is a screen entry; it needs no session`, 5);
   const head = e0.head, slot = slotPath(slotName, pr);
   const prior = parseSession(e0.session);
   const priorCwd = hasValue(e0.session_cwd) ? e0.session_cwd : SESSIONS;

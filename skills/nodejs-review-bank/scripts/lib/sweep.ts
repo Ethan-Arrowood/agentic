@@ -14,7 +14,7 @@ const LIST_SLEEP = Number(process.env.SWEEP_SLEEP ?? "10"); // seconds between l
 const STALLED_DAYS = 180; // no author activity for 6 months
 const ACTIVE_RECHECK_DAYS = 30; // when a PR found active is checked again
 const LEDGER = path.join(BANK, "sweep.json");
-const DISPOSITIONS = ["stalled", "pinged", "kept", "reviewed"];
+const DISPOSITIONS = ["stalled", "pinged", "kept", "reviewed", "closed"];
 const EXTERNAL = ["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "CONTRIBUTOR"];
 
 // disposition is one of DISPOSITIONS, or active (found active; checked again
@@ -146,7 +146,9 @@ export function sweepCmd(args: string[]): void {
     heads[n] = d.headRefOid;
     const prior = ledger.swept[n];
     const handled = prior !== undefined && prior.disposition !== "active";
-    const isRevived = handled && prior.head !== d.headRefOid;
+    // Every listed PR is open, so one the user closed was reopened.
+    const reopened = handled && prior.disposition === "closed";
+    const isRevived = handled && (prior.head !== d.headRefOid || reopened);
     if (handled && !isRevived) {
       stillHandled++;
       continue;
@@ -154,7 +156,7 @@ export function sweepCmd(args: string[]): void {
     const last = lastAuthorActivity(d);
     const un = unstalled(d, login);
     const badges = [
-      isRevived ? `🔁 REVIVED (was ${prior!.disposition})` : "",
+      reopened ? "🔁 REOPENED (you closed it)" : isRevived ? `🔁 REVIVED (was ${prior!.disposition})` : "",
       `⏳ ${((now() - last) / (365 * DAY)).toFixed(1)}y`,
       d.mergeable === "CONFLICTING" ? "⚔️ CONFLICTING" : "",
       ["FAILURE", "ERROR"].includes(d.commits.nodes.at(-1)?.commit.statusCheckRollup?.state ?? "") ? "⚠️ CI" : "",
@@ -207,5 +209,7 @@ function markCmd(args: string[]): void {
   const ledger = readLedger();
   ledger.swept[pr] = { disposition, head, at: iso(now()) };
   writeLedger(ledger);
-  print(`#${pr}: ${disposition} at ${head.slice(0, 12)}; it comes back if the author pushes`);
+  print(disposition === "closed"
+    ? `#${pr}: closed; the sweep lists only open PRs, so it comes back only if it's reopened`
+    : `#${pr}: ${disposition} at ${head.slice(0, 12)}; it comes back if the author pushes`);
 }

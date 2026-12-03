@@ -367,7 +367,7 @@ A wider net for backlog cleanup: open networking PRs whose authors went quiet, s
 
 ```bash
 scripts/bank.ts sweep [--batch N]                 # the oldest N (30) not swept yet
-scripts/bank.ts sweep mark <pr> stalled|pinged|kept|reviewed
+scripts/bank.ts sweep mark <pr> stalled|pinged|kept|reviewed|closed
 ```
 
 `sweep`:
@@ -381,6 +381,8 @@ scripts/bank.ts sweep mark <pr> stalled|pinged|kept|reviewed
 First, `🏷️` lists PRs the user labeled `stalled` before whose label was removed since, while the author stayed silent. node's `close-stalled` workflow sometimes drops the label, which leaves the PR open with nothing to show for the earlier pass. These are the cheapest to finish: re-label or close. The sweep reads them from each PR's label history, so it finds them even without a ledger entry. A PR whose author came back after the label was removed is treated like any other.
 
 Badges: `⏳ <N>y` since the author's last activity, `⚔️ CONFLICTING`, `⚠️ CI` (the head's checks failed), and `🔁 REVIVED` for a PR the user handled whose author has pushed since.
+
+Closing is a valid outcome, not only labeling: collaborators may close PRs that aren't moving, and closing is the quicker route for a 🏷️ PR whose label the automation already removed once, or for spam. Record it with `sweep mark <pr> closed`. A closed PR leaves the sweep, and comes back as `🔁 REOPENED` if it's reopened. In a review, closing needs no command: the next `sync` reads the close from GitHub and finishes the entry as `closed`.
 
 Present one PR's action at a time, as in [Stop and wait](references/review.md#stop-and-wait), and apply [Abandoned or stalled PRs](references/review.md#abandoned-or-stalled-prs) for the policy and etiquette. When the user says what they did, record it with `sweep mark`. The ledger, `sweep.json` in the bank directory, keeps it at the head the sweep saw, so the PR stays out until its author pushes. The full set is 80 or more PRs: say how many were found and triaged, and offer the next batch.
 

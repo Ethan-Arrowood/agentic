@@ -2476,10 +2476,22 @@ describe("sweep", { concurrency: 1 }, () => {
     }
   });
 
+  test("a closed pr leaves the sweep and comes back if it's reopened", () => {
+    rules([listed(1)], [detail(1)]);
+    b.runBank(["sweep"]);
+    assertIn("comes back only if it's reopened", b.runBank(["sweep", "mark", "1", "closed"]).stdout);
+    // Closed: GitHub no longer lists it.
+    rules([], []);
+    assertNotIn("pull/1 ", b.runBank(["sweep"]).stdout);
+    // Reopened, at the same head.
+    rules([listed(1)], [detail(1)]);
+    assert.match(b.runBank(["sweep"]).stdout, /pull\/1 .*🔁 REOPENED \(you closed it\)/);
+  });
+
   test("sweep mark checks its arguments", () => {
     assert.equal(b.runBank(["sweep", "mark", "1", "stalled"], { check: false }).returncode, 2);
     rules([listed(1)], [detail(1)]);
     b.runBank(["sweep"]);
-    assert.equal(b.runBank(["sweep", "mark", "1", "closed"], { check: false }).returncode, 2);
+    assert.equal(b.runBank(["sweep", "mark", "1", "deleted"], { check: false }).returncode, 2);
   });
 });

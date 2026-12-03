@@ -5,9 +5,11 @@ import path from "node:path";
 import {
   ARCHIVE, BANK_METADATA, CACHE, CLONE, DOSSIER, ENV, LOCKS, METADATA_TIMEOUT, NAME, NC, OWNER, REPO,
 } from "./config.ts";
-import { type Entry, entryPath, finish, load, newEntry, parsePr, save } from "./entry.ts";
+import { type MergeCheck, type RebaseAsk, conflictBody, conflictLine, mergeCheck, rebaseAsk } from "./conflict.ts";
+import { BY_HAND, type Entry, entryPath, finish, load, newEntry, parsePr, save } from "./entry.ts";
 import { writeGates } from "./gates.ts";
 import { gh } from "./github.ts";
+import { conflictConditions, hold } from "./holds.ts";
 import { entryLock, unlock, zshFlock } from "./lock.ts";
 import { type Candidate, rankedCandidates } from "./queue.ts";
 import { discussion } from "./routing.ts";
@@ -104,9 +106,16 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
   }
   writeText(path.join(newDir, "screen.json"), JSON.stringify(sc, null, 1));
   const screened = sc.result !== "pass";
+  // A screened PR gets no review, so its merge isn't checked either.
+  const merge: MergeCheck | null = screened ? null : mergeCheck(info.baseRefName || "main", tmpRef);
+  if (merge) writeText(path.join(newDir, "merge.json"), JSON.stringify(merge, null, 1));
+  const conflict = merge?.result === "conflict";
+  // Someone already asked for a rebase, and the author hasn't pushed since.
+  const asked: RebaseAsk | null = conflict ? rebaseAsk(info, disc) : null;
+  const byHand = screened || conflict;
   let ci = "", gates = "";
-  if (!screened) {
-    // A screened PR gets no review, so skip the CI and gates calls.
+  if (!byHand) {
+    // A screened or conflicting PR gets no review, so skip the CI and gates calls.
     const r = run([path.join(NC, "ci-status.sh"), pr], { env: ENV, stderr: "stdout" });
     ci = r.stdout;
     writeText(path.join(newDir, "ci.txt"), `${r.stdout}(ci-status.sh exit ${r.status}, ${iso(now())})\n`);
@@ -114,11 +123,11 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
     gates = writeGates(pr, newDir, info.baseRefName || "main", files, head, tmpRef);
   }
   writeText(path.join(newDir, "release-lines.txt"), activeLines());
-  if (!screened && (BANK_METADATA === "all" || (BANK_METADATA === "cq" && lane === "cq"))) {
+  if (!byHand && (BANK_METADATA === "all" || (BANK_METADATA === "cq" && lane === "cq"))) {
     // After the gh calls: git node metadata calls GitHub and Jenkins itself.
     writeText(path.join(newDir, "metadata.txt"), ncuMetadata(pr));
   }
-  if (lane === "screen" && !screened) lane = "fresh";
+  lane = screened ? "screen" : conflict ? "conflict" : BY_HAND.has(lane) ? "fresh" : lane;
   writeText(path.join(newDir, "meta.json"), JSON.stringify({
     pr, head, ref: `refs/review-bank/${pr}`, lane, rereview_from: rereviewFrom, clone: CLONE, fetched_at: iso(now()),
   }, null, 1));
@@ -160,10 +169,32 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
         state: "ready", lane: "screen", lease: "-", body: screenBody(pr, info, sc),
         prepared_at: iso(now()), needs_run: "0", note: `screen ${screenLine(sc)}`,
       });
+    } else if (conflict && !asked) {
+      // The same for a conflict: the user asks the author to rebase.
+      Object.assign(e!, {
+        state: "ready", lane: "conflict", lease: "-", body: conflictBody(pr, info, merge!),
+        prepared_at: iso(now()), needs_run: "0", note: conflictLine(merge!),
+      });
     }
     save(e!);
     git(["update-ref", `refs/review-bank/${pr}`, tmpRef]);
     removeTree(gone);
+    if (asked) {
+      // Already asked: wait for the author, citing the ask.
+      hold(e!, conflictConditions(info.author?.login || "ghost", head, iso(now())), iso(now()),
+        `defer: ${conflictLine(merge!)}; @${asked.author} asked for a rebase ${asked.at}` +
+        `${asked.url ? ` (${asked.url})` : ""}: "${asked.quote}"`);
+    }
+  }
+  if (asked) {
+    print(`DEFER #${pr}: ${load(pr)!.note.replace(/^defer: /, "")}`);
+    print("  No preparing agent; relay the DEFER line to the user.");
+    return;
+  }
+  if (conflict) {
+    print(`${pr}: dossier ${d}\n  ref refs/review-bank/${pr} = ${head.slice(0, 12)}, lane conflict, state ready`);
+    print(`  ${conflictLine(merge!)}. No preparing agent; present it to the user.`);
+    return;
   }
   if (screened) {
     print(`${pr}: dossier ${d}\n  ref refs/review-bank/${pr} = ${head.slice(0, 12)}, lane screen, state ready`);
@@ -174,6 +205,7 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
   print(`  screen ${screenLine(sc)}`);
   print(ci.trim() ? `  ${lines(ci.trim())[0]}` : "  ci: no output");
   print(`  gates: ${gates}`);
+  if (merge?.result === "unknown") print(`  merge: not checked (${merge.why})`);
 }
 
 // The PR's comments, reviews, and inline threads, without hidden or

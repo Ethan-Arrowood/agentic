@@ -42,7 +42,7 @@ export function listCmd(showAll: boolean, target = BANK_TARGET): void {
     const snz = snoozed(e) ? " (snoozed)" : "";
     const extra = e.state === "needs-run" ? ` needs-run=${e.needs_run}` :
       e.state === "waiting" ? ` (${describeWait(e)})` :
-      e.lane === "screen" ? ` (screen ${e.screen || "-"})` : "";
+      e.lane === "screen" ? ` (screen ${e.screen || "-"})` : e.lane === "conflict" ? ` (${e.note})` : "";
     const disp = e.state === "done" ? ` -> ${e.disposition}` : "";
     print(`  ${e.state.padEnd(9)} ${e.lane.padEnd(13)} https://github.com/${REPO}/pull/${e.pr}${extra}${snz}${disp}` +
       `  ${clip(e.title, 60)}`);

@@ -57,7 +57,7 @@ Entry front matter: `pr`, `url`, `title`, `author`, `lane`, `state`, `head` (SHA
 | `waiting` | Held until others review it, the author comments, a push, the landing gates, or a time. A [deferred](#defer) PR waits here too. See [Holds](#holds). |
 | `done` | The user acted, or the PR closed (`landed <sha>` when it has a "Landed in" comment), merged, became a draft, was deleted (`not-found`), or got `commit-queue` |
 
-**Lanes**, in priority order: `screen` (PRs that failed the [automation screen](#automation-screen) or were unclear; quick, and handled by the user), `rereview-asap`, `rereview`, `cq`, `fresh` (one of the user's teams unchecked), `pinged` (someone mentioned one of the user's teams by hand, and the bot didn't list it), `labeled` (no one asked, but the PR has one of the team's `TEAM_LABELS` labels), `fresh-checked`, `skip` (the [subsystem skip list](references/review.md#subsystem-skip-list): inspector and diagnostics_channel). The first three are the [re-review lane](references/review.md#how-nodejs-routes-reviews)'s RE-REVIEW-ASAP, RE-REVIEW, and CQ-CANDIDATE buckets. Within a lane, the most recently updated PR comes first.
+**Lanes**, in priority order: `screen` (PRs that failed the [automation screen](#automation-screen) or were unclear; quick, and handled by the user), `conflict` (PRs that don't merge with their base; see [Merge conflicts](#merge-conflicts)), `rereview-asap`, `rereview`, `cq`, `fresh` (one of the user's teams unchecked), `pinged` (someone mentioned one of the user's teams by hand, and the bot didn't list it), `labeled` (no one asked, but the PR has one of the team's `TEAM_LABELS` labels), `fresh-checked`, `skip` (the [subsystem skip list](references/review.md#subsystem-skip-list): inspector and diagnostics_channel). The first three are the [re-review lane](references/review.md#how-nodejs-routes-reviews)'s RE-REVIEW-ASAP, RE-REVIEW, and CQ-CANDIDATE buckets. Within a lane, the most recently updated PR comes first.
 
 `bank.ts list` prints the bank by priority. `bank.ts show <pr>` prints one entry.
 
@@ -76,6 +76,7 @@ Entry front matter: `pr`, `url`, `title`, `author`, `lane`, `state`, `head` (SHA
 | `metadata.txt` | `cq` entries only: `git node metadata`, read-only: approvals by name, failed GitHub Actions jobs, the last Jenkins CI, and the generated commit metadata. A nonzero exit usually means it found a landing blocker. |
 | `release-lines.txt` | Active release lines |
 | `screen.json` | The [automation screen](#automation-screen): `result` (`pass`, `unclear`, or `fail`), why, and the signals found |
+| `merge.json` | The [merge check](#merge-conflicts) against the base: `result` (`clean`, `conflict`, or `unknown`), the base, and the conflicting files. Not written for a screened PR. |
 | `meta.json` | Head, ref, lane, `rereview_from` |
 | `draft.md` | The preparing session's draft |
 | `summary.md` | The verifier's checked version, which `put` banks |
@@ -100,11 +101,12 @@ A hold says "I've done my part; bring it back later". A `waiting` entry isn't pl
 
 The user's own actions don't wake a hold. A woken entry is `done` with the note `woke: <what woke it>`, and plan puts the PR back in its lane even at a head the user already acted on. Its `PREPARE` line carries the note. A PR that closes, becomes a draft, or is deleted while held is done as usual.
 
-Holds come from four places:
+Holds come from five places:
 
 - **By hand:** `bank.ts hold <pr> [--until <ISO>] [--until-reviews N] [--until-author] [note]` waits for N reviews by others (default 1, `0` for none), a push, or `--until`. `--until-author` also waits for a comment by the PR's author. It works for a candidate with no entry yet, and for an entry in any state. It makes no GitHub call, so the push condition uses the latest head the bank has seen. It drops the dossier and ref: others' reviews or a push make the old review stale anyway. `bank.ts unhold <pr>` wakes it now.
 - **By [defer](#defer):** `bank.ts defer <pr> <reason>` holds a PR that isn't worth reviewing yet.
 - **By sync, after a screen:** when the user acts on a `screen` entry (usually a comment asking for the policy), sync holds it on an author comment, a push, and `until` = `SCREEN_HOURS` (48) later. `bank.ts hold <pr> --screen [--until <ISO>] [note]` does the same by hand.
+- **By a merge conflict:** prefetch defers a conflicting PR someone already asked to rebase, and sync holds a `conflict` entry once the user acts on it. Either waits for an author comment, a push, or `until` = `DEFER_DAYS` (7) later (see [Merge conflicts](#merge-conflicts)).
 - **By sync:** when the user approves at the head and the PR can't land yet (the landing wait isn't over, or CI isn't green at the head), sync records the approval and holds the entry on one review by others, a push, and whichever landing gates are still closed. A wake by one gate leaves the other to the `cq` lane's own check. If anyone adds `commit-queue` while it's held, sync ends the hold and keeps the approval as the disposition: the queue lands the PR, so it doesn't come back.
 
 `bank.ts plan --all` lists each hold as `WAIT <pr> lane=<lane>` with its conditions and note.
@@ -176,7 +178,7 @@ It takes a lock, so overlapping ticks exit early. Then it:
 
 Each review gets its own headless agent session, which keeps its transcript. For each `PREPARE` line, while sessions are free:
 
-1. `scripts/bank.ts prefetch <pr>`: refuses a PR that is closed, merged, or a draft (exit 4), and records that as the entry's disposition, so `plan` stops offering it while the cached queue still lists it. Otherwise writes `dossier/<pr>/` and fetches the PR head to `refs/review-bank/<pr>` in `~/dev/nodejs/node` (without touching any working tree or `FETCH_HEAD`). It also fetches `upstream/main` and the `upstream/v*-staging` branches, at most every 30 minutes. It builds the new dossier and ref aside and replaces the old ones only once the fetched head matches GitHub's, before and after the dossier is built, so a failed prefetch leaves an earlier one intact. Re-preparing a `stale` or `done` entry archives the earlier review and starts clean, but keeps its session. The entry moves to `preparing`. Prefetch also runs the [automation screen](#automation-screen). A PR that doesn't pass becomes a `ready` entry in the `screen` lane with no CI or gates calls and no session: skip steps 2 and 3 for it.
+1. `scripts/bank.ts prefetch <pr>`: refuses a PR that is closed, merged, or a draft (exit 4), and records that as the entry's disposition, so `plan` stops offering it while the cached queue still lists it. Otherwise writes `dossier/<pr>/` and fetches the PR head to `refs/review-bank/<pr>` in `~/dev/nodejs/node` (without touching any working tree or `FETCH_HEAD`). It also fetches `upstream/main` and the `upstream/v*-staging` branches, at most every 30 minutes. It builds the new dossier and ref aside and replaces the old ones only once the fetched head matches GitHub's, before and after the dossier is built, so a failed prefetch leaves an earlier one intact. Re-preparing a `stale` or `done` entry archives the earlier review and starts clean, but keeps its session. The entry moves to `preparing`. Prefetch also runs the [automation screen](#automation-screen). A PR that doesn't pass becomes a `ready` entry in the `screen` lane with no CI or gates calls and no session: skip steps 2 and 3 for it. A PR that passes gets the [merge check](#merge-conflicts). A conflict becomes a `ready` `conflict` entry, or a hold that prints a `DEFER` line to relay, likewise with no CI or gates calls and no session.
 2. Decide whether it needs a slot. Most PRs don't: start read-only, and let verification ask for runs. Give a slot up front only when the claim to check is a crash or a behavior change. Acquire it first (see [Slots](#slots)).
 3. Run `scripts/bank.ts session start <pr> [--slot <name>]`. It runs until the review is banked or deferred, often many minutes, so run it in the background. Release the slot when it exits, whatever the outcome.
 
@@ -346,11 +348,24 @@ After the user comments, `sync` holds the entry for 48 hours (see [Holds](#holds
 
 Screen entries don't count toward `BANK_TARGET`. `bank.ts plan --all` lists them as `SCREEN <pr> <state> <result>: <signals>`.
 
+## Merge conflicts
+
+A review of a PR that conflicts with its base mostly says "rebase first", so prefetch checks the merge before a session is spent. It runs `git merge-tree --write-tree` of `refs/review-bank/<pr>` with `upstream/<base>`, which needs no `gh` call: GitHub's `mergeable` is often `UNKNOWN`. The result goes in `merge.json`. A base the bank doesn't fetch (anything but `main` and the `v*-staging` branches) isn't checked, and prefetch prints why.
+
+On a conflict, no session runs:
+
+- **Someone already asked for a rebase:** a comment or review by anyone but the author or a bot, since the head was committed, that mentions a rebase or the conflicts. Prefetch holds the entry and prints `DEFER #<pr>: <files>; @<who> asked for a rebase <when> (<url>): "<quote>"`. Relay it.
+- **Otherwise:** a `ready` entry in the `conflict` lane, with the conflicting files and an outline for the user's comment asking the author to rebase. It's an outline: the user writes the comment. Once they act on it with anything but a review, sync holds it.
+
+Either hold wakes on an author comment, a push, or `DEFER_DAYS` (7). The PR is then planned in its normal lane, and the next prefetch checks the merge again. A push before the user acts makes a `conflict` entry `stale`, which also checks it again.
+
+Conflict entries don't count toward `BANK_TARGET`, and sync doesn't move them to the re-review lanes. `bank.ts plan --all` lists them as `CONFLICT <pr> <state> conflicts with <base> in <N> file(s): <files>`.
+
 ## Presentation mode
 
 When the user says they're ready ("next review", "show me the bank"):
 
-1. Run `bank.ts sync`, then `bank.ts present` (in `lean`, run `bank.ts next` instead: one real tick, then present). It marks the top `ready` entry (or `needs-run` if none are ready) as presented and prints it. Snoozed entries wait. Present the summary, with the PR's full URL, and the entry's `session:` line. A `screen` entry comes first: present its signals and the comment outline, not a review.
+1. Run `bank.ts sync`, then `bank.ts present` (in `lean`, run `bank.ts next` instead: one real tick, then present). It marks the top `ready` entry (or `needs-run` if none are ready) as presented and prints it. Snoozed entries wait. Present the summary, with the PR's full URL, and the entry's `session:` line. A `screen` entry comes first, then a `conflict` entry: present the signals or conflicting files and the comment outline, not a review.
    - If the summary isn't enough (they want to request changes, or have questions), run `bank.ts session open <pr>` and give the user its `remote:` link. The review's own session runs in the background with Remote Control, so they can use it from the Claude app or claude.ai, or with `claude attach <id>` on this machine. It has the whole transcript. Don't reread the dossier or the diff in this chat to answer for it.
    - When they're done with it, run `bank.ts session close <pr>`. While a session is open, `session start` and `resume` refuse to touch it (exit 3).
 2. [Stop and wait](references/review.md#stop-and-wait). Outlines and proofreading follow the [summary format](references/review.md#summary-format)'s *Review outline*.

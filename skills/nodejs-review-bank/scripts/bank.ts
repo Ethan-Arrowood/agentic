@@ -32,7 +32,8 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts present                         mark the top ready entry presented, show it
   bank.ts next [--target N]               a real tick, then present: the lean profile's one step
   bank.ts profile [full|lean] [--slots 0|1]   show the profile and what this machine suggests, or set it
-  bank.ts prefetch <pr>                   fetch the PR's dossier and claim the entry (or screen it)
+  bank.ts prefetch <pr>                   fetch the PR's dossier and claim the entry (or screen it,
+                                          or bank or defer a merge conflict)
   bank.ts put <pr> <summary.md> [--head <sha>]   bank a verified summary (ready or needs-run)
   bank.ts set <pr> key=value...           edit entry fields (state=done disposition=skipped)
   bank.ts hold <pr> [--until ISO] [--until-reviews N] [--until-author] [note]

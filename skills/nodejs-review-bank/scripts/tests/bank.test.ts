@@ -301,7 +301,7 @@ class BankTest {
       TICK_BACKOFF_MAX_MINUTES: "0",
     };
     // NODE_TEST_CONTEXT is set by node --test, not by the user; keep it from the CLI.
-    for (const k of ["TERMINFO", "BANK_TARGET", "BANK_PROFILE", "BANK_SLOTS", "BANK_MACHINE", "MY_TEAMS", "BLOCKS", "SWEEP_LABELS", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
+    for (const k of ["TERMINFO", "BANK_TARGET", "BANK_PROFILE", "BANK_SLOTS", "BANK_MACHINE", "MY_TEAMS", "TEAM_LABELS", "BLOCKS", "SWEEP_LABELS", "DEVC_IMAGE", "IMAGE_CHECK_MINUTES", "NODE_TEST_CONTEXT",
       "SESSION_MODEL", "SESSION_TOOLS", "SESSION_MAX_TOKENS", "SESSION_TIMEOUT_MINUTES"]) delete this.env[k];
     this.rules([]);
   }
@@ -319,6 +319,7 @@ class BankTest {
     // With no queue or reviewed PRs set, their searches find nothing.
     writeText(path.join(this.fake, "rules.json"), JSON.stringify([...rules, ...queue, ...reviewed,
       { match: ["search/issues", "in:body,comments"], stdout: "" },
+      { match: ["search/issues", "label:"], stdout: "" },
       { match: ["search/issues", "reviewed-by:"], stdout: "" }]));
   }
 
@@ -2252,17 +2253,38 @@ describe("routing", { concurrency: 1 }, () => {
     const out = b.runBank(["tick", "--refresh"]).stdout;
     assertIn("team queue: 4 PRs", out);
     assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")),
-      "10\thttp\tnet\t-\n11\t-\thttp\t-\n12\t-\t-\tnet\n13\t-\t-\thttp\n");
+      "10\thttp\tnet\t-\t-\n11\t-\thttp\t-\t-\n12\t-\t-\tnet\t-\n13\t-\t-\thttp\t-\n");
   });
 
-  test("a pinged team ranks in its own lane after fresh", () => {
-    b.cache("queue.tsv", "5\t-\t-\tnet\n6\thttp\t-\t-\n7\t-\thttp\t-\n");
+  test("a TEAM_LABELS label puts a pr in the team's area when no one asked the team", () => {
+    b.rules([
+      { match: ["search/issues", '"@nodejs/fs"'], stdout: "21\n" },
+      { match: ["search/issues", 'label:\"fs\"'], stdout: "20\n21\n22\n" },
+      { match: ["search/issues", 'label:\"web streams\"'], stdout: "22\n" },
+      // 20 has the label and nothing else.
+      { match: ["issues/20/comments"], stdout: "" },
+      { match: ["issues/20", "--jq"], stdout: JSON.stringify({ user: "author", body: "Speeds up readFile." }) },
+      // 21 was also pinged, which wins over the label.
+      { match: ["issues/21/comments"], stdout: comments(["author", "cc @nodejs/fs"]) },
+      // 22's bot list asks fs; the web streams label adds web-standards.
+      { match: ["issues/22/comments"], stdout: botComments("Review requested:\n\n- [ ] @nodejs/fs\n") },
+      { match: ["graphql", "files(first:100)"], stdout: { data: { repository: {} } } },
+    ]);
+    const out = b.runBank(["tick", "--refresh"], { env: { ...b.env, TEAM_LABELS: "fs=fs; web-standards=web streams" } }).stdout;
+    assertIn("team queue: 3 PRs", out);
+    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")),
+      "20\t-\t-\t-\tfs\n21\t-\t-\tfs\t-\n22\tfs\t-\t-\tweb-standards\n");
+  });
+
+  test("pinged and labeled teams rank in their own lanes after fresh", () => {
+    b.cache("queue.tsv", "5\t-\t-\tnet\n6\thttp\t-\t-\n7\t-\thttp\t-\n8\t-\t-\t-\tfs\n");
     const meta = (n: number) => ({ title: `PR ${n}`, draft: false, state: "OPEN", updated: ago({ hours: n }),
       head: A, author: "someone", paths: ["lib/net.js"] });
-    b.cache("candidates.json", JSON.stringify({ 5: meta(5), 6: meta(6), 7: meta(7) }));
+    b.cache("candidates.json", JSON.stringify({ 5: meta(5), 6: meta(6), 7: meta(7), 8: meta(8) }));
     const out = b.runBank(["plan", "--all"]).stdout;
-    assert.match(out, /PREPARE 6 lane=fresh [^\n]*\nPREPARE 5 lane=pinged [^\n]*\nPREPARE 7 lane=fresh-checked/);
-    assertIn("1 fresh, 1 pinged, 1 fresh-checked", out);
+    assert.match(out,
+      /PREPARE 6 lane=fresh [^\n]*\nPREPARE 5 lane=pinged [^\n]*\nPREPARE 8 lane=labeled [^\n]*\nPREPARE 7 lane=fresh-checked/);
+    assertIn("1 fresh, 1 pinged, 1 labeled, 1 fresh-checked", out);
   });
 
   test("a failed search makes the queue incomplete and keeps the previous rows", () => {
@@ -2275,7 +2297,7 @@ describe("routing", { concurrency: 1 }, () => {
     ]);
     const out = b.runBank(["tick", "--refresh"]).stdout;
     assert.match(out, /team queue: INCOMPLETE \(failed calls: search:net\)/);
-    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")), "9\tnet\t-\n10\thttp\t-\t-\n");
+    assert.equal(readText(path.join(b.bank, "cache", "queue.tsv")), "9\tnet\t-\n10\thttp\t-\t-\t-\n");
     assert.ok(!exists(path.join(b.bank, "cache", "queue.stamp")));
   });
 

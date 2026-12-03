@@ -280,7 +280,7 @@ export function rankedCandidates(): Candidate[] {
       });
     }
   }
-  for (const [n, todo, done = "-", pinged = "-"] of readTsv("queue.tsv")) {
+  for (const [n, todo, done = "-", pinged = "-", labeled = "-"] of readTsv("queue.tsv")) {
     const m = meta[n];
     if (out.has(n) || !m || m.draft || m.state !== "OPEN" || m.author === me()) continue;
     const rr = rereview.get(n);
@@ -290,9 +290,11 @@ export function rankedCandidates(): Candidate[] {
       const [bucket, , , , lastReviewed] = rr;
       if (bucket !== "NONE" || lastReviewed === m.head) continue;
     }
-    const lane = isSkip(m.title, m.paths) ? "skip" : todo !== "-" ? "fresh" : pinged !== "-" ? "pinged" : "fresh-checked";
+    const lane = isSkip(m.title, m.paths) ? "skip" : todo !== "-" ? "fresh" : pinged !== "-" ? "pinged"
+      : labeled !== "-" ? "labeled" : "fresh-checked";
     const list = (v: string, how: string) => v.split(",").filter((t) => t !== "-").map((t) => `${t} (${how})`);
-    const teams = [...list(todo, "unchecked"), ...list(done, "checked"), ...list(pinged, "pinged")].join(", ");
+    const teams = [...list(todo, "unchecked"), ...list(done, "checked"), ...list(pinged, "pinged"),
+      ...list(labeled, "labeled")].join(", ");
     out.set(n, { pr: n, lane, head: m.head, updated: m.updated, title: m.title, author: m.author, my_teams: teams });
   }
   return sortBy(out.values(), (c) => [LANES.indexOf(c.lane), -(parseIso(c.updated) ?? 0)]);

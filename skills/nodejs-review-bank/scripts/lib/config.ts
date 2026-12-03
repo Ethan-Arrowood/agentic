@@ -70,6 +70,17 @@ export const [OWNER, NAME] = repoParts;
 // theirs to review. Space- or comma-separated.
 export const MY_TEAMS: readonly string[] = env("MY_TEAMS",
   "net http quic dgram fs streams undici web-server-frameworks web-standards wintercg").split(/[\s,]+/).filter(Boolean);
+// Subsystem labels that put a PR in one of MY_TEAMS' areas, for teams the
+// bot doesn't route through CODEOWNERS (or didn't until recently, so open
+// PRs lack a checklist). <team>=<label>[,<label>...], joined with ";".
+export const TEAM_LABELS: ReadonlyMap<string, string[]> = new Map(
+  env("TEAM_LABELS", "fs=fs; undici=fetch; streams=web streams").split(";")
+    .map((s) => s.trim()).filter(Boolean).map((s) => {
+      const [team, labels = ""] = s.split("=", 2).map((x) => x.trim());
+      const list = labels.split(",").map((l) => l.trim()).filter(Boolean);
+      if (!team || !list.length) throw new Error(`TEAM_LABELS: '${s}' isn't <team>=<label>[,<label>...]`);
+      return [team, list] as const;
+    }));
 export const SEARCH_SLEEP = envNumber("SEARCH_SLEEP", "30"); // seconds between search calls
 
 // The profile: full (a loop of ticks, several sessions and slots, image

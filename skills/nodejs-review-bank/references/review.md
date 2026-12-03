@@ -30,6 +30,7 @@ The bot builds its list from `.github/CODEOWNERS`, which doesn't cover every tea
 
 - **unchecked** or **checked:** the bot's checkbox list includes it.
 - **pinged:** the bot didn't list it, but someone mentioned it in the PR body or a comment. Quoted lines and the user's own mentions don't count. A pinged team is treated as unchecked, since there's no box to say it's satisfied, and ranks in its own `pinged` lane after `fresh`.
+- **labeled:** no one asked it, but the PR has one of its subsystem labels in `TEAM_LABELS` (default `fs=fs; undici=fetch; streams=web streams`). These are teams the bot doesn't route, or didn't until recently: `@nodejs/fs` joined CODEOWNERS in [#67908](https://github.com/nodejs/node/pull/67908) on 2026-12-02, so older open fs PRs have no checklist. Ranks in the `labeled` lane after `pinged`.
 
 The re-review lane finds open PRs the user reviewed (`reviewed-by:`, which finds the user's own past reviews and isn't the prohibited assignment search) and compares the commit of their latest decisive review with the head:
 

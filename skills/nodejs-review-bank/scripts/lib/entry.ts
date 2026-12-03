@@ -7,7 +7,7 @@ import { die, git, iso, lines, now, parseIso, readText, removeTree, splitOnce, w
 
 // screen: PRs that failed the automation screen or were unclear. The user
 // handles them by hand; they need no preparing agent, so they come first.
-export const LANES: readonly string[] = ["screen", "rereview-asap", "rereview", "cq", "fresh", "pinged", "fresh-checked", "skip"];
+export const LANES: readonly string[] = ["screen", "rereview-asap", "rereview", "cq", "fresh", "pinged", "labeled", "fresh-checked", "skip"];
 // The re-review lane's buckets (routing.ts's rereviewTsv) that make a candidate.
 export const LANE_OF_BUCKET = new Map([["RE-REVIEW-ASAP", "rereview-asap"], ["RE-REVIEW", "rereview"], ["CQ-CANDIDATE", "cq"]]);
 export const STATES: readonly string[] = ["presented", "ready", "needs-run", "stale", "preparing", "waiting", "done"];

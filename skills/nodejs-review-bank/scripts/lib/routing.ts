@@ -3,7 +3,7 @@
 // re-review lane (PRs the user already reviewed), and a PR's discussion.
 // Every gh call is serial (the bin/gh shim) and backs off on the secondary
 // rate limit. Read-only.
-import { MY_TEAMS, NAME, OWNER, REPO, SEARCH_SLEEP } from "./config.ts";
+import { MY_TEAMS, NAME, OWNER, REPO, SEARCH_SLEEP, TEAM_LABELS } from "./config.ts";
 import { gh, ghRaw, graphql, me } from "./github.ts";
 import { CommandError, DAY, iso, lines, now, parseIso, printErr, sleep } from "./util.ts";
 
@@ -34,9 +34,9 @@ export function searchPrs(qualifiers: string): string[] {
 // ---------------------------------------------------------------------------
 
 export type QueueRun = {
-  // <pr>\t<my unchecked teams>\t<my checked teams>\t<my pinged teams>, "-" when none
+  // <pr>\t<unchecked>\t<checked>\t<pinged>\t<labeled>: my teams, "-" when none
   rows: string[];
-  failed: string[]; // calls that failed: search:<team>, comments:<pr>, or body:<pr>
+  failed: string[]; // calls that failed: search:<team>, label:<label>, comments:<pr>, or body:<pr>
   log: string[];
 };
 
@@ -62,13 +62,15 @@ export function pingedTeams(posts: Post[], login: string): Set<string> {
   return out;
 }
 
-// PRs that ask one of MY_TEAMS for review. It first searches each team's
-// mentions in PR bodies and comments, then sorts each team on a PR into:
+// PRs that ask one of MY_TEAMS for review, or are in its area. It first
+// searches each team's mentions in PR bodies and comments, and each
+// TEAM_LABELS label, then sorts each team on a PR into:
 //   unchecked  an unchecked box in the bot's "Review requested:" list
 //   checked    a checked box there: that team's review is satisfied
 //   pinged     no box, but someone mentioned the team by hand
+//   labeled    neither, but the PR has one of the team's labels
 // The bot builds its list from CODEOWNERS, which doesn't cover every team,
-// so a ping by hand is the only request some PRs get. The PR body is read
+// so a ping by hand or a label is all some PRs get. The PR body is read
 // only when the comments hold no request.
 export function buildQueue(): QueueRun {
   const run: QueueRun = { rows: [], failed: [], log: [] };
@@ -84,6 +86,24 @@ export function buildQueue(): QueueRun {
       run.log.push(err.message);
     }
     sleep(SEARCH_SLEEP);
+  }
+  const labeled = new Map<string, Set<string>>();
+  for (const [team, labels] of TEAM_LABELS) {
+    if (!MY_TEAMS.includes(team)) continue;
+    for (const label of labels) {
+      run.log.push(`== search label ${label} @ ${iso(now())} ==`);
+      try {
+        for (const n of searchPrs(`label:"${label}"`)) {
+          candidates.add(n);
+          labeled.set(n, (labeled.get(n) ?? new Set()).add(team));
+        }
+      } catch (err) {
+        if (!(err instanceof CommandError)) throw err;
+        run.failed.push(`label:${label}`);
+        run.log.push(err.message);
+      }
+      sleep(SEARCH_SLEEP);
+    }
   }
   const prs = [...candidates].sort((a, b) => Number(a) - Number(b));
   run.log.push(`== ${prs.length} candidates; reading review requests ==`);
@@ -120,9 +140,10 @@ export function buildQueue(): QueueRun {
       }
     }
     for (const t of [...todo, ...checked]) pinged.delete(t);
-    if (!todo.size && !checked.size && !pinged.size) continue;
+    const inArea = new Set([...labeled.get(n) ?? []].filter((t) => !todo.has(t) && !checked.has(t) && !pinged.has(t)));
+    if (!todo.size && !checked.size && !pinged.size && !inArea.size) continue;
     const col = (s: Set<string>) => [...s].join(",") || "-";
-    run.rows.push(`${n}\t${col(todo)}\t${col(checked)}\t${col(pinged)}`);
+    run.rows.push(`${n}\t${col(todo)}\t${col(checked)}\t${col(pinged)}\t${col(inArea)}`);
   }
   return run;
 }

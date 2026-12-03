@@ -1,4 +1,4 @@
-// Candidates: the team queue, the re-review lane, cq CI, and the plan of what
+// Candidates: the team queue, the re-review lane, CI, and the plan of what
 // to prepare next.
 import fs from "node:fs";
 import path from "node:path";
@@ -43,7 +43,7 @@ export type CandidateMeta = {
   paths: string[];
 };
 
-// cache/ci.json: the last ci-status.sh result per cq candidate. `head` is
+// cache/ci.json: the last ci-status.sh result per cq candidate or CI hold. `head` is
 // the head ci-status.sh reports, which can differ from the candidate's.
 type CiResult = { head: string; line: string; at: string; ok: boolean };
 
@@ -223,29 +223,37 @@ export function landingAt(created: string | null | undefined, labels: string[]):
   return end;
 }
 
-// ci-status.sh for cq candidates whose cached result is missing, for
-// another head, or older than CQ_CI_MAX_AGE_MINUTES, oldest result first,
-// skipping candidates plan would skip anyway. plan reads the cache.
-export function refreshCqCi(): string {
+// ci-status.sh for cq candidates and for holds that wait on CI, whose
+// cached result is missing, for another head, or older than
+// CQ_CI_MAX_AGE_MINUTES, oldest result first, skipping candidates plan
+// would skip anyway. plan and sync's wake check read the cache. A hold
+// needs its own check: an approval holds on CI in any lane, and the PR
+// may not be a cq candidate (one approval, or commit-queue added).
+export function refreshCi(): string {
   const ci = readCi(), bank = new Map(entries().map((e) => [e.pr, e]));
-  let todo: Candidate[] = [];
+  const heldOnCi = (e: Entry | null): e is Entry => e?.state === "waiting" && wakeConditions(e).ci !== undefined;
+  const heads = new Map<string, string>();
   for (const c of rankedCandidates()) {
     const e = bank.get(c.pr) ?? null;
-    const held = e?.state === "waiting" && wakeConditions(e).ci !== undefined;
-    if (c.lane !== "cq" || (e && e.state !== "done" && !held) || skipReason(c, e)) continue;
-    const r = ci[c.pr];
-    if (ciAt(r, c.head) && now() - (parseIso(r.at) ?? 0) < CQ_CI_MAX_AGE_MINUTES * MINUTE) continue;
-    todo.push(c);
+    if (c.lane !== "cq" || (e && e.state !== "done" && !heldOnCi(e)) || skipReason(c, e)) continue;
+    heads.set(c.pr, c.head);
   }
-  todo = sortBy(todo, (c) => [ci[c.pr]?.at ?? ""]);
+  for (const e of bank.values()) {
+    if (heldOnCi(e) && !heads.has(e.pr)) heads.set(e.pr, hasValue(e.pr_head) ? e.pr_head : e.head);
+  }
+  let todo = [...heads].filter(([pr, head]) => {
+    const r = ci[pr];
+    return !(ciAt(r, head) && now() - (parseIso(r.at) ?? 0) < CQ_CI_MAX_AGE_MINUTES * MINUTE);
+  }).map(([pr]) => pr);
+  todo = sortBy(todo, (pr) => [ci[pr]?.at ?? ""]);
   const checks = todo.slice(0, CQ_CI_PER_TICK);
-  for (const c of checks) {
-    const r = run([path.join(NC, "ci-status.sh"), c.pr], { env: ENV, stderr: "stdout" });
-    ci[c.pr] = ciResult(lines(r.stdout.trim())[0] ?? "no output", iso(now()));
+  for (const pr of checks) {
+    const r = run([path.join(NC, "ci-status.sh"), pr], { env: ENV, stderr: "stdout" });
+    ci[pr] = ciResult(lines(r.stdout.trim())[0] ?? "no output", iso(now()));
   }
   writeCacheJson("ci.json", ci);
   const waiting = todo.length - checks.length;
-  return `${checks.length} cq candidate(s) checked${waiting > 0 ? `, ${waiting} waiting` : ""}`;
+  return `${checks.length} PR(s) checked${waiting > 0 ? `, ${waiting} waiting` : ""}`;
 }
 
 // Inspector and diagnostics_channel PRs: by title prefix, or when every

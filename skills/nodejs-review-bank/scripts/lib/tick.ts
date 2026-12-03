@@ -3,7 +3,7 @@ import { LEAN, TICK_BACKOFF_BASE_MINUTES, TICK_BACKOFF_MAX_MINUTES, TICK_GRACE_M
 import { listCmd } from "./commands.ts";
 import { imageTick } from "./images.ts";
 import { Flock } from "./lock.ts";
-import { plan, queueDue, refreshCqCi, refreshQueue, refreshRereview } from "./queue.ts";
+import { plan, queueDue, refreshCi, refreshQueue, refreshRereview } from "./queue.ts";
 import { sync } from "./sync.ts";
 import { BankError, MINUTE, clip, die, isSystemError, iso, now, parseIso, print, readCacheJson, writeCacheJson } from "./util.ts";
 
@@ -47,7 +47,7 @@ function recordTick(changed: boolean): string {
   return `tick: quiet (${st.quiet} in a row); backing off, next real tick at ${st.next_due}`;
 }
 
-// One tick: refresh the candidates, sync, check cq CI and the image, then plan.
+// One tick: refresh the candidates, sync, check CI and the image, then plan.
 export async function tickCmd(target: number, refresh: boolean): Promise<void> {
   const lock = new Flock("tick");
   if (!lock.acquire(false)) die("another tick is running", 0);
@@ -61,7 +61,7 @@ export async function tickCmd(target: number, refresh: boolean): Promise<void> {
       print(l.startsWith("  ") ? l : `  ${l}`);
       changed ||= l !== "sync: no changes" && l !== "sync: no open entries";
     }
-    print(`  cq CI: ${refreshCqCi()}`);
+    print(`  CI: ${refreshCi()}`);
     if (LEAN) {
       print("  image: skipped (lean profile)");
     } else try {

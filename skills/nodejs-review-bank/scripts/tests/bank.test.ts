@@ -1574,6 +1574,45 @@ describe("bank", { concurrency: 1 }, () => {
     assert.equal(b.entry(5).note, `woke: CI green at ${A.slice(0, 12)}`);
   });
 
+  test("a ci hold on a pr that isn't a cq candidate gets its ci checked", () => {
+    b.writeEntry(5, { state: "presented", lane: "fresh", created_at: ago({ hours: 2 }) });
+    const node = b.reviewedNode(5, A);
+    node.reviews.nodes = [{ state: "APPROVED", submittedAt: ago({ minutes: 10 }), commit: { oid: A } }];
+    b.rules([b.syncRule(node)]);
+    b.runBank(["sync"]);
+    assert.equal(b.entry(5).wait_for, `reviews=1,push=${A.slice(0, 12)},ci`);
+    // One approval on a PR open under 7 days: CURRENT, not a cq candidate.
+    b.reviewed(`-\t5\tAPPROVED\t${A}\t${A}\t${A}\t1\tMERGEABLE\t${ago({ minutes: 5 })}\t${ago({ days: 1 })}\t-`);
+    b.cache("queue.stamp", ago({ minutes: 1 }));
+    assertIn("CI: 1 PR(s) checked", b.runBank(["tick"]).stdout);
+    b.runBank(["sync"]);
+    assert.equal(b.entry(5).note, `woke: CI green at ${A.slice(0, 12)}`);
+  });
+
+  test("commit-queue ends an approval's landing hold", () => {
+    b.writeEntry(5, { state: "presented", lane: "rereview", created_at: ago({ hours: 2 }) });
+    const node = b.reviewedNode(5, A);
+    node.reviews.nodes = [{ state: "APPROVED", submittedAt: ago({ minutes: 10 }), commit: { oid: A } }];
+    b.rules([b.syncRule(node)]);
+    b.runBank(["sync"]);
+    assert.equal(b.entry(5).state, "waiting");
+    node.labels.nodes = [{ name: "commit-queue" }];
+    b.rules([b.syncRule(node)]);
+    assertIn("5: commit-queue added while waiting to land", b.runBank(["sync"]).stdout);
+    const e = b.entry(5);
+    assert.deepEqual([e.state, e.wait_for, e.wait_since], ["done", "-", "-"]);
+    assert.match(e.disposition, /^approved/);
+  });
+
+  test("commit-queue finishes a re-review of an approval but not of requested changes", () => {
+    b.writeEntry(5, { state: "ready", lane: "rereview", head: A });
+    b.writeEntry(6, { state: "ready", lane: "rereview-asap", head: A });
+    b.rules([b.syncRule(prNode(5, A, { labels: ["commit-queue"] }), prNode(6, A, { labels: ["commit-queue"] }))]);
+    b.runBank(["sync"]);
+    assert.deepEqual([b.entry(5).state, b.entry(5).disposition], ["done", "cq-labeled"]);
+    assert.equal(b.entry(6).state, "ready");
+  });
+
   test("an approval with green ci in the dossier finishes a fresh entry", () => {
     b.writeEntry(5, { state: "presented", lane: "fresh", created_at: ago({ hours: 2 }) });
     fs.mkdirSync(path.join(b.bank, "dossier", "5"), { recursive: true });
@@ -2313,13 +2352,17 @@ describe("routing", { concurrency: 1 }, () => {
       `-\t4\tAPPROVED\t${A}\t${A}\t${A}\t1\tMERGEABLE\t${recent}\t${recent}\t-`,
       `-\t5\tAPPROVED\t${A}\t${A}\t${A}\t2\tMERGEABLE\t${recent}\t${old}\tcommit-queue`,
       `-\t6\tCHANGES_REQUESTED\t${A}\t${A}\t${A}\t0\tMERGEABLE\t${recent}\t${old}\t-`,
+      `-\t7\tAPPROVED\t${C}\t${C}\t${A}\t2\tMERGEABLE\t${recent}\t${old}\tcommit-queue`,
+      `-\t8\tCHANGES_REQUESTED\t${C}\t${C}\t${A}\t0\tMERGEABLE\t${recent}\t${old}\tcommit-queue`,
     ].join("\n"));
     b.cache("queue.stamp", ago({ minutes: 1 }));
     b.runBank(["tick"]);
     const buckets = splitlines(readText(path.join(b.bank, "cache", "rereview.tsv"))).map((l) => l.split("\t").slice(0, 2).join(" "));
     // 2: approved at C, only commented at A since, so the approval doesn't cover the head.
     // 4: one approval on a PR open under 7 days isn't enough.
-    assert.deepEqual(buckets, ["RE-REVIEW-ASAP 1", "RE-REVIEW 2", "CQ-CANDIDATE 3", "CURRENT 4", "CURRENT 5", "UNADDRESSED 6"]);
+    // 7: approved at C, head moved, but commit-queue lands it. 8: my requested changes block the queue.
+    assert.deepEqual(buckets, ["RE-REVIEW-ASAP 1", "RE-REVIEW 2", "CQ-CANDIDATE 3", "CURRENT 4", "CURRENT 5",
+      "UNADDRESSED 6", "CURRENT 7", "RE-REVIEW-ASAP 8"]);
   });
 
   test("a deleted reviewed pr is skipped, and a comment-only review has no bucket", () => {

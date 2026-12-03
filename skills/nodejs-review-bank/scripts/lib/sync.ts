@@ -99,6 +99,14 @@ function syncEntry(e: Entry, d: SyncNode | null, rereview: Map<string, string[]>
     return [`  ${n}: converted to draft`];
   }
   if (e.state === "waiting") {
+    const w = wakeConditions(e);
+    if ((w.landing !== undefined || w.ci !== undefined) && hasCq(d)) {
+      // An approval held until the PR can land: the queue lands it now.
+      // The approval stays the disposition, and the PR doesn't come back.
+      Object.assign(e, { wait_for: "-", wait_since: "-", note: "commit-queue added while waiting to land" });
+      finish(e, e.disposition, e.disposition_at);
+      return [`  ${n}: ${e.note}`];
+    }
     // My own actions don't wake a hold; it waits on others and on time.
     const why = wakeReasons(e, d);
     if (why.length && wakeConditions(e).screen !== undefined && !why.some((w) => w.startsWith("author responded"))) {
@@ -137,7 +145,7 @@ function syncEntry(e: Entry, d: SyncNode | null, rereview: Map<string, string[]>
     e.acted_head = reviewed || e.head;
     // An approval at the head leaves nothing to do until the PR can land,
     // unless it already has commit-queue: then the queue lands it.
-    const queued = d.labels.nodes.some((l) => l.name === "commit-queue");
+    const queued = hasCq(d);
     const gates = !queued && disposition.startsWith("approved") && reviewed === d.headRefOid ? landingGates(d, n) : {};
     if (Object.keys(gates).length) {
       Object.assign(e, { disposition, disposition_at: at });
@@ -147,8 +155,10 @@ function syncEntry(e: Entry, d: SyncNode | null, rereview: Map<string, string[]>
     finish(e, disposition, at);
     return [`  ${n}: ${disposition}`];
   }
-  // Exact label: commit-queue-squash, -rebase, and -failed don't enqueue.
-  if (e.lane === "cq" && d.labels.nodes.some((l) => l.name === "commit-queue")) {
+  // A cq check, or a re-review of an approval the head moved past, has
+  // nothing left to do once the queue has the PR. A re-review of changes I
+  // requested still does: they block the queue until I review again.
+  if ((e.lane === "cq" || e.lane === "rereview") && hasCq(d)) {
     finish(e, "cq-labeled");
     return [`  ${n}: commit-queue added by someone else`];
   }
@@ -168,6 +178,11 @@ function syncEntry(e: Entry, d: SyncNode | null, rereview: Map<string, string[]>
   }
   save(e);
   return log;
+}
+
+// Exact label: commit-queue-squash, -rebase, and -failed don't enqueue.
+function hasCq(d: SyncNode): boolean {
+  return d.labels.nodes.some((l) => l.name === "commit-queue");
 }
 
 // My reviews, label changes, and comments after `since`: one disposition
@@ -202,8 +217,8 @@ function myActions(d: SyncNode, since: number): { disposition: string; at: strin
 }
 
 // The landing gates still closed at the PR's head, as wake conditions:
-// the landing wait, and green CI. CI comes from the cq CI cache, which
-// covers cq candidates, else from the dossier's ci.txt, read at prefetch.
+// the landing wait, and green CI. CI comes from the CI cache, which covers
+// cq candidates and CI holds, else from the dossier's ci.txt, read at prefetch.
 function landingGates(d: SyncNode, pr: string): WaitFor {
   const gates: WaitFor = {};
   const at = landingAt(d.createdAt, d.labels.nodes.map((l) => l.name));

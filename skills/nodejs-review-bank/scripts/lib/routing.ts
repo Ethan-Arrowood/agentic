@@ -3,7 +3,7 @@
 // re-review lane (PRs the user already reviewed), and a PR's discussion.
 // Every gh call is serial (the bin/gh shim) and backs off on the secondary
 // rate limit. Read-only.
-import { MY_TEAMS, NAME, OWNER, REPO, SEARCH_SLEEP } from "./config.ts";
+import { MY_TEAMS, NAME, OWNER, REPO, SEARCH_SLEEP, TEAM_LABELS } from "./config.ts";
 import { gh, ghRaw, graphql, me } from "./github.ts";
 import { CommandError, DAY, iso, lines, now, parseIso, printErr, sleep } from "./util.ts";
 
@@ -34,25 +34,52 @@ export function searchPrs(qualifiers: string): string[] {
 // ---------------------------------------------------------------------------
 
 export type QueueRun = {
-  rows: string[]; // <pr>\t<my unchecked teams or ->\t<my checked teams or ->
-  failed: string[]; // calls that failed: search:<team> or comments:<pr>
+  // <pr>\t<unchecked>\t<checked>\t<pinged>\t<labeled>: my teams, "-" when none
+  rows: string[];
+  failed: string[]; // calls that failed: search:<team>, label:<label>, comments:<pr>, or body:<pr>
   log: string[];
 };
 
 const BOT = "nodejs-github-bot";
 const CHECKBOX = /^\s*- \[( |x)\] @nodejs\/(\S+)/;
+const MENTION = /@nodejs\/([A-Za-z0-9_-]+)/g;
 
-// PRs whose bot "Review requested:" comment lists one of MY_TEAMS. It first
-// searches each team's mentions in comments, then keeps the PRs where the
-// bot's checkbox list includes the team: a human mention isn't a request.
-// An unchecked box means that team's review is outstanding.
+// A comment or PR body: who wrote it and what it says.
+type Post = { user: string; body: string | null };
+
+// MY_TEAMS that a person mentions in the posts. Quoted lines don't count,
+// and neither do the user's own mentions: pinging a team isn't a request
+// to yourself.
+export function pingedTeams(posts: Post[], login: string): Set<string> {
+  const out = new Set<string>();
+  for (const p of posts) {
+    if (p.user === BOT || p.user === login) continue;
+    for (const line of lines(p.body ?? "")) {
+      if (/^\s*>/.test(line)) continue;
+      for (const m of line.matchAll(MENTION)) if (MY_TEAMS.includes(m[1])) out.add(m[1]);
+    }
+  }
+  return out;
+}
+
+// PRs that ask one of MY_TEAMS for review, or are in its area. It first
+// searches each team's mentions in PR bodies and comments, and each
+// TEAM_LABELS label, then sorts each team on a PR into:
+//   unchecked  an unchecked box in the bot's "Review requested:" list
+//   checked    a checked box there: that team's review is satisfied
+//   pinged     no box, but someone mentioned the team by hand
+//   labeled    neither, but the PR has one of the team's labels
+// The bot builds its list from CODEOWNERS, which doesn't cover every team,
+// so a ping by hand or a label is all some PRs get. The PR body is read
+// only when the comments hold no request.
 export function buildQueue(): QueueRun {
   const run: QueueRun = { rows: [], failed: [], log: [] };
+  const login = me();
   const candidates = new Set<string>();
   for (const team of MY_TEAMS) {
     run.log.push(`== search @nodejs/${team} @ ${iso(now())} ==`);
     try {
-      for (const n of searchPrs(`in:comments "@nodejs/${team}"`)) candidates.add(n);
+      for (const n of searchPrs(`in:body,comments "@nodejs/${team}"`)) candidates.add(n);
     } catch (err) {
       if (!(err instanceof CommandError)) throw err;
       run.failed.push(`search:${team}`);
@@ -60,27 +87,63 @@ export function buildQueue(): QueueRun {
     }
     sleep(SEARCH_SLEEP);
   }
+  const labeled = new Map<string, Set<string>>();
+  for (const [team, labels] of TEAM_LABELS) {
+    if (!MY_TEAMS.includes(team)) continue;
+    for (const label of labels) {
+      run.log.push(`== search label ${label} @ ${iso(now())} ==`);
+      try {
+        for (const n of searchPrs(`label:"${label}"`)) {
+          candidates.add(n);
+          labeled.set(n, (labeled.get(n) ?? new Set()).add(team));
+        }
+      } catch (err) {
+        if (!(err instanceof CommandError)) throw err;
+        run.failed.push(`label:${label}`);
+        run.log.push(err.message);
+      }
+      sleep(SEARCH_SLEEP);
+    }
+  }
   const prs = [...candidates].sort((a, b) => Number(a) - Number(b));
-  run.log.push(`== ${prs.length} candidates; confirming bot review requests ==`);
+  run.log.push(`== ${prs.length} candidates; reading review requests ==`);
+  const fail = (what: string, err: unknown) => {
+    if (!(err instanceof CommandError)) throw err;
+    run.failed.push(what);
+    run.log.push(err.message);
+  };
   for (const n of prs) {
-    let body: string;
+    let posts: Post[];
     try {
-      body = gh("api", "--paginate", `repos/${REPO}/issues/${n}/comments`,
-        "--jq", `.[] | select(.user.login=="${BOT}") | .body`);
+      posts = lines(gh("api", "--paginate", `repos/${REPO}/issues/${n}/comments`,
+        "--jq", ".[] | {user: .user.login, body}")).filter(Boolean).map((l) => JSON.parse(l) as Post);
     } catch (err) {
-      if (!(err instanceof CommandError)) throw err;
-      run.failed.push(`comments:${n}`);
-      run.log.push(err.message);
+      fail(`comments:${n}`, err);
       continue;
     }
     const todo = new Set<string>(), checked = new Set<string>();
-    for (const line of lines(body)) {
-      const m = CHECKBOX.exec(line);
-      if (!m || !MY_TEAMS.includes(m[2])) continue;
-      (m[1] === " " ? todo : checked).add(m[2]);
+    for (const p of posts.filter((x) => x.user === BOT)) {
+      for (const line of lines(p.body ?? "")) {
+        const m = CHECKBOX.exec(line);
+        if (!m || !MY_TEAMS.includes(m[2])) continue;
+        (m[1] === " " ? todo : checked).add(m[2]);
+      }
     }
-    if (!todo.size && !checked.size) continue;
-    run.rows.push(`${n}\t${[...todo].join(",") || "-"}\t${[...checked].join(",") || "-"}`);
+    let pinged = pingedTeams(posts, login);
+    if (!todo.size && !checked.size && !pinged.size) {
+      try {
+        const pr = JSON.parse(gh("api", `repos/${REPO}/issues/${n}`, "--jq", "{user: .user.login, body}")) as Post;
+        pinged = pingedTeams([pr], login);
+      } catch (err) {
+        fail(`body:${n}`, err);
+        continue;
+      }
+    }
+    for (const t of [...todo, ...checked]) pinged.delete(t);
+    const inArea = new Set([...labeled.get(n) ?? []].filter((t) => !todo.has(t) && !checked.has(t) && !pinged.has(t)));
+    if (!todo.size && !checked.size && !pinged.size && !inArea.size) continue;
+    const col = (s: Set<string>) => [...s].join(",") || "-";
+    run.rows.push(`${n}\t${col(todo)}\t${col(checked)}\t${col(pinged)}\t${col(inArea)}`);
   }
   return run;
 }

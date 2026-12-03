@@ -9,7 +9,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
-  ARCHIVE, BANK_SCRIPT, LOCKS, BRIEFS, CACHE, CLAUDE_HOME, CLONE, DOSSIER, ENV, NC, REPO, SESSION_CMD, SESSION_MAX_TOKENS,
+  ARCHIVE, BANK_SCRIPT, LOCKS, REFERENCE, BRIEFS, CACHE, CLAUDE_HOME, CLONE, DOSSIER, ENV, NC, REPO, SESSION_CMD, SESSION_MAX_TOKENS,
   SESSION_MODEL, SESSION_TIMEOUT_MINUTES, SESSION_TOOLS, SESSIONS,
 } from "./config.ts";
 import { put, deferCmd } from "./commands.ts";
@@ -78,7 +78,7 @@ function brief(name: string, vars: Record<string, string>): string {
 function briefVars(e: Entry, head: string, slot: string | null): Record<string, string> {
   return {
     pr: e.pr, url: `https://github.com/${REPO}/pull/${e.pr}`, lane: e.lane, head, dossier: path.join(DOSSIER, e.pr),
-    clone: CLONE, nc: NC, bank: BANK_SCRIPT, ref: `refs/review-bank/${e.pr}`,
+    clone: CLONE, nc: NC, bank: BANK_SCRIPT, reference: REFERENCE, ref: `refs/review-bank/${e.pr}`,
     slot: slot ? `${slot} (slot ${slotName(slot)}), held for you; build and run only there` : "none",
     exec: slot ? `${BANK_SCRIPT} slot exec ${slotName(slot)} ${e.pr}` : "(no slot)",
     rereview: hasValue(e.rereview_from)

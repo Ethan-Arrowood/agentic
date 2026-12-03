@@ -3,13 +3,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ARCHIVE, BANK_METADATA, CACHE, CLONE, DOSSIER, ENV, LOCKS, METADATA_TIMEOUT, NAME, NC, OWNER, REPO, RQ,
+  ARCHIVE, BANK_METADATA, CACHE, CLONE, DOSSIER, ENV, LOCKS, METADATA_TIMEOUT, NAME, NC, OWNER, REPO,
 } from "./config.ts";
 import { type Entry, entryPath, finish, load, newEntry, parsePr, save } from "./entry.ts";
 import { writeGates } from "./gates.ts";
 import { gh } from "./github.ts";
 import { entryLock, unlock, zshFlock } from "./lock.ts";
 import { type Candidate, rankedCandidates } from "./queue.ts";
+import { discussion } from "./routing.ts";
 import { type Discussion, type PrInfo, type Screen, screen, screenBody, screenLine } from "./screen.ts";
 import {
   CommandError, DAY, MINUTE, die, git, isDir, isSystemError, iso, lines, now, print, readText, removeTree, run,
@@ -94,7 +95,7 @@ type Fetched = {
 function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, cand }: Fetched): void {
   writeText(path.join(newDir, "pr.json"), prJson);
   writeText(path.join(newDir, "diff.patch"), gh("pr", "diff", pr, "--repo", REPO));
-  const disc = discussion(pr);
+  const disc = prDiscussion(pr);
   writeText(path.join(newDir, "discussion.json"), JSON.stringify(disc, null, 1));
   let sc: Screen = screen(info, disc);
   if (sc.result !== "pass" && load(pr)?.note.includes("author responded")) {
@@ -175,12 +176,10 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
   print(`  gates: ${gates}`);
 }
 
-// nodejs-review-queue's discussion.sh --json: comments, reviews, and
-// inline threads, without hidden or blocked-user content.
-function discussion(pr: string): Discussion {
-  const r = run(["zsh", path.join(RQ, "discussion.sh"), "--json", pr], { env: ENV });
-  if (r.status !== 0) throw new CommandError(`discussion.sh ${pr}: ${stderrTail(r)}`);
-  const d: Discussion = JSON.parse(r.stdout);
+// The PR's comments, reviews, and inline threads, without hidden or
+// blocked-user content (routing.ts).
+function prDiscussion(pr: string): Discussion {
+  const d: Discussion = discussion(pr);
   d.fetched_at = iso(now());
   d.rules = "excluded items are not credited and don't count as already raised; " +
     "status resolved-context means hidden as outdated, duplicate, or resolved";

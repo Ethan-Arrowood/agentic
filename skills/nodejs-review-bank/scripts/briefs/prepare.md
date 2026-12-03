@@ -12,8 +12,8 @@ requested changes, "let me rethink this"), a linked PR may supersede this one, o
 changes are coming. When in doubt, review. To defer, write nothing, build nothing, and end with one line:
 "DEFER: <reason>", quoting or linking the comment it waits on.
 
-Otherwise follow the nodejs-review-queue skill's step 2 and its summary format, plus the
-nodejs-review-bank skill's "Summary format" sections, but skip its gh and git fetch commands.
+Otherwise review it as {{reference}} says ("Review a PR" and "Summary format"), plus the
+nodejs-review-bank skill's "Summary format" sections.
 For the cq lane, check the landing gates as the nodejs-review-bank skill's "Commit-queue checks" says.
 Your Verification section lists your own read-only checks; a separate verifier adds its own.
 List anything that needs a build or run under "Needs a run", with the command and expected result.

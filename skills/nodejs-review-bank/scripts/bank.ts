@@ -3,11 +3,12 @@
 // Node runs it as is (type stripping): no dependencies, no build.
 import { deferCmd, holdCmd, listCmd, present, put, setCmd, show, unholdCmd } from "./lib/commands.ts";
 import { BANK_TARGET, ensureBankDirs } from "./lib/config.ts";
-import { load } from "./lib/entry.ts";
+import { load, parsePr } from "./lib/entry.ts";
 import { me } from "./lib/github.ts";
 import { imageCmd } from "./lib/images.ts";
 import { prefetch } from "./lib/prefetch.ts";
 import { plan } from "./lib/queue.ts";
+import { discussion } from "./lib/routing.ts";
 import { SESSION_USAGE, sessionCmd } from "./lib/sessions.ts";
 import { slotCmd } from "./lib/slots.ts";
 import { sync } from "./lib/sync.ts";
@@ -25,6 +26,7 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts plan [--target N] [--all]       what to prepare next, in priority order (--all adds skips)
   bank.ts list [--all]                    the bank, by priority
   bank.ts show <pr>                       one entry
+  bank.ts discussion <pr>                 the PR's discussion as JSON, without hidden or blocked-user content
   bank.ts present                         mark the top ready entry presented, show it
   bank.ts prefetch <pr>                   fetch the PR's dossier and claim the entry (or screen it)
   bank.ts put <pr> <summary.md> [--head <sha>]   bank a verified summary (ready or needs-run)
@@ -50,7 +52,8 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
 
 Env: NODE_REVIEW_BANK (bank dir), NODE_CLONE (default ~/dev/nodejs/node),
 REPO, ME, BANK_TARGET (default 6), REFRESH_MINUTES (default 120),
-LEASE_MINUTES (default 120), RQ_SCRIPTS and NC_SCRIPTS (sibling skills' scripts),
+LEASE_MINUTES (default 120), NC_SCRIPTS (nodejs-contribute's scripts),
+MY_TEAMS (the user's nodejs teams), SEARCH_SLEEP (seconds between searches; default 30),
 BANK_METADATA (lanes that get metadata.txt: cq, all, or off; default cq),
 DEVC_IMAGE, IMAGE_CHECK_MINUTES (default 60), DEVC_HUB_URL (Docker Hub tag API URL),
 SCREEN_HOURS (how long a screened PR waits for its author; default 48),
@@ -99,7 +102,7 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
   }
-  if (["tick", "sync", "plan", "prefetch"].includes(cmd)) me();
+  if (["tick", "sync", "plan", "prefetch", "discussion"].includes(cmd)) me();
   if (["sync", "present", "prefetch", "put", "set", "hold", "unhold", "session"].includes(cmd)) markActive();
   switch (cmd) {
     case "tick":
@@ -122,6 +125,9 @@ async function main(argv: string[]): Promise<void> {
       show(load(pr) ?? die(`no entry for ${pr}`));
       break;
     }
+    case "discussion":
+      print(JSON.stringify(discussion(parsePr(arg(args, 0, "discussion <pr>"))), null, 2));
+      break;
     case "present":
       present();
       break;

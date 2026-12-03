@@ -27,7 +27,7 @@ export type PrInfo = {
   state?: string;
 };
 
-// discussion.sh --json, for the fields the screen reads.
+// discussion.json (routing.ts), for the fields the screen reads.
 type DiscussionItem = { author?: string | null; association?: string | null; body?: string | null };
 export type Discussion = { comments?: DiscussionItem[]; reviews?: DiscussionItem[]; [key: string]: unknown };
 

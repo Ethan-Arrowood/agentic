@@ -39,8 +39,9 @@ function realPath(p: string): string {
 // This file is scripts/lib/config.ts.
 const SCRIPTS = path.dirname(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))));
 export const BANK_SCRIPT = path.join(SCRIPTS, "bank.ts");
-// The sibling skills' scripts: nodejs-review-queue and nodejs-contribute.
-export const RQ = realPath(env("RQ_SCRIPTS", path.join(SCRIPTS, "../../nodejs-review-queue/scripts")));
+// What to review and how: the hard rules, review steps, and summary format.
+export const REFERENCE = path.join(path.dirname(SCRIPTS), "references", "review.md");
+// The nodejs-contribute skill's scripts.
 export const NC = realPath(env("NC_SCRIPTS", path.join(SCRIPTS, "../../nodejs-contribute/scripts")));
 
 const STATE_HOME = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local/state");
@@ -64,6 +65,12 @@ export const REPO = env("REPO", "nodejs/node");
 const repoParts = REPO.split("/");
 if (repoParts.length !== 2) throw new Error(`REPO must be OWNER/NAME, not '${REPO}'`);
 export const [OWNER, NAME] = repoParts;
+
+// The user's nodejs code teams: a PR whose bot review request lists one is
+// theirs to review. Space- or comma-separated.
+export const MY_TEAMS: readonly string[] = env("MY_TEAMS",
+  "net http quic dgram fs streams undici web-server-frameworks web-standards wintercg").split(/[\s,]+/).filter(Boolean);
+export const SEARCH_SLEEP = envNumber("SEARCH_SLEEP", "30"); // seconds between search calls
 
 export const BANK_TARGET = envInt("BANK_TARGET", "6");
 export const REFRESH_MINUTES = envInt("REFRESH_MINUTES", "120");

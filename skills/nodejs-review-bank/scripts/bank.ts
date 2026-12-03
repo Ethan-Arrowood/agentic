@@ -7,6 +7,7 @@ import { load, parsePr } from "./lib/entry.ts";
 import { me } from "./lib/github.ts";
 import { imageCmd } from "./lib/images.ts";
 import { prefetch } from "./lib/prefetch.ts";
+import { nextCmd, profileCmd } from "./lib/profile.ts";
 import { plan } from "./lib/queue.ts";
 import { discussion } from "./lib/routing.ts";
 import { SESSION_USAGE, sessionCmd } from "./lib/sessions.ts";
@@ -28,6 +29,8 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts show <pr>                       one entry
   bank.ts discussion <pr>                 the PR's discussion as JSON, without hidden or blocked-user content
   bank.ts present                         mark the top ready entry presented, show it
+  bank.ts next [--target N]               a real tick, then present: the lean profile's one step
+  bank.ts profile [full|lean] [--slots 0|1]   show the profile and what this machine suggests, or set it
   bank.ts prefetch <pr>                   fetch the PR's dossier and claim the entry (or screen it)
   bank.ts put <pr> <summary.md> [--head <sha>]   bank a verified summary (ready or needs-run)
   bank.ts set <pr> key=value...           edit entry fields (state=done disposition=skipped)
@@ -50,8 +53,9 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts session cost [--days N]         what sessions cost (default the last 7 days)
   bank.ts image prune                     remove free slots' out/ volumes for unused images
 
-Env: NODE_REVIEW_BANK (bank dir), NODE_CLONE (default ~/dev/nodejs/node),
-REPO, ME, BANK_TARGET (default 6), REFRESH_MINUTES (default 120),
+Env: NODE_REVIEW_BANK (bank dir), BANK_PROFILE (full or lean; overrides the
+bank's config.json), BANK_SLOTS (how many slots from slots.tsv to use), NODE_CLONE (default ~/dev/nodejs/node),
+REPO, ME, BANK_TARGET (default 6, 1 in lean), REFRESH_MINUTES (default 120),
 LEASE_MINUTES (default 120), NC_SCRIPTS (nodejs-contribute's scripts),
 MY_TEAMS (the user's nodejs teams), SEARCH_SLEEP (seconds between searches; default 30),
 BANK_METADATA (lanes that get metadata.txt: cq, all, or off; default cq),
@@ -102,8 +106,8 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
   }
-  if (["tick", "sync", "plan", "prefetch", "discussion"].includes(cmd)) me();
-  if (["sync", "present", "prefetch", "put", "set", "hold", "unhold", "session"].includes(cmd)) markActive();
+  if (["tick", "next", "sync", "plan", "prefetch", "discussion"].includes(cmd)) me();
+  if (["sync", "present", "next", "prefetch", "put", "set", "hold", "unhold", "session"].includes(cmd)) markActive();
   switch (cmd) {
     case "tick":
       await tickCmd(target(args, "tick"), args.includes("--refresh"));
@@ -130,6 +134,12 @@ async function main(argv: string[]): Promise<void> {
       break;
     case "present":
       present();
+      break;
+    case "next":
+      await nextCmd(target(args, "next"));
+      break;
+    case "profile":
+      profileCmd(args);
       break;
     case "prefetch":
       prefetch(arg(args, 0, "prefetch <pr>"));

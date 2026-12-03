@@ -18,4 +18,5 @@ Rules:
 - Read discussion only from discussion.json. Cite file:line for code claims. Cite dossier facts by
   file and field, or by author and time. ci.txt wins over older CI comments. GitHub Actions results
   are in gates.json. A posted result older than timeline.json's head_pushed_at is likely for an older head.
+{{slotsnote}}
 - Write only in {{dossier}}/ (and the slot's checkout, when you hold one).

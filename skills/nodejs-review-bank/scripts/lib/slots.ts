@@ -2,7 +2,7 @@
 // slots.tsv as <name>\t<path>.
 import fs from "node:fs";
 import path from "node:path";
-import { BANK, CLONE, ENV, MOVE, NC, SLOT_OWNERLESS_GRACE } from "./config.ts";
+import { BANK, CLONE, ENV, MOVE, NC, SLOT_LIMIT, SLOT_OWNERLESS_GRACE } from "./config.ts";
 import { Flock, SlotLock, running } from "./lock.ts";
 import {
   SECOND, clip, die, iso, lines, now, parseIso, print, printErr, readCacheJson, readText, run, sortBy, splitOnce, writeText,
@@ -10,7 +10,12 @@ import {
 
 export type Slot = [name: string, path: string];
 
+// The slots the bank uses: slots.tsv, cut to SLOT_LIMIT (lean uses one or none).
 export function slots(): Slot[] {
+  return allSlots().slice(0, SLOT_LIMIT);
+}
+
+function allSlots(): Slot[] {
   const conf = path.join(BANK, "slots.tsv");
   if (!fs.existsSync(conf)) writeText(conf, `1\t${CLONE}\n2\t${CLONE}/.claude/worktrees/review-b\n`);
   return lines(readText(conf)).filter((l) => l.trim()).map((l) => {

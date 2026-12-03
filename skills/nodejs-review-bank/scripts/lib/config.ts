@@ -72,7 +72,31 @@ export const MY_TEAMS: readonly string[] = env("MY_TEAMS",
   "net http quic dgram fs streams undici web-server-frameworks web-standards wintercg").split(/[\s,]+/).filter(Boolean);
 export const SEARCH_SLEEP = envNumber("SEARCH_SLEEP", "30"); // seconds between search calls
 
-export const BANK_TARGET = envInt("BANK_TARGET", "6");
+// The profile: full (a loop of ticks, several sessions and slots, image
+// upkeep) or lean (one PR prepared ahead, on request, for a small machine).
+// Chosen in <bank>/config.json (bank.ts profile), and BANK_PROFILE overrides
+// it. It never switches on its own.
+export const CONFIG_FILE = path.join(BANK, "config.json");
+export type BankConfig = { profile?: string; slots?: number };
+function readConfig(): BankConfig {
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as BankConfig;
+  } catch {
+    return {};
+  }
+}
+export const PROFILES = ["full", "lean"] as const;
+const config = readConfig();
+export const PROFILE = env("BANK_PROFILE", config.profile ?? "full");
+if (!(PROFILES as readonly string[]).includes(PROFILE)) throw new Error(`the profile must be full or lean, not '${PROFILE}'`);
+export const LEAN = PROFILE === "lean";
+export const BANK_TARGET = envInt("BANK_TARGET", LEAN ? "1" : "6");
+// How many slots from slots.tsv the bank uses: all of them in full, the
+// first one in lean unless config.json says 0 (no container engine).
+export const SLOT_LIMIT = process.env.BANK_SLOTS !== undefined ? envInt("BANK_SLOTS", "0")
+  : config.slots ?? (LEAN ? 1 : Infinity);
+// Review sessions running at once: one in lean.
+export const SESSION_LIMIT = LEAN ? 1 : Infinity;
 export const REFRESH_MINUTES = envInt("REFRESH_MINUTES", "120");
 export const REFRESH_MAX_HOURS = envNumber("REFRESH_MAX_HOURS", "6");
 export const REFRESH_RETRY_HOURS = envNumber("REFRESH_RETRY_HOURS", "2");

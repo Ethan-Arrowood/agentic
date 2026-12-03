@@ -9,12 +9,12 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
-  ARCHIVE, BANK_SCRIPT, LOCKS, REFERENCE, BRIEFS, CACHE, CLAUDE_HOME, CLONE, DOSSIER, ENV, NC, REPO, SESSION_CMD, SESSION_MAX_TOKENS,
+  ARCHIVE, BANK_SCRIPT, LOCKS, PROFILE, REFERENCE, SESSION_LIMIT, SLOT_LIMIT, BRIEFS, CACHE, CLAUDE_HOME, CLONE, DOSSIER, ENV, NC, REPO, SESSION_CMD, SESSION_MAX_TOKENS,
   SESSION_MODEL, SESSION_TIMEOUT_MINUTES, SESSION_TOOLS, SESSIONS,
 } from "./config.ts";
 import { put, deferCmd } from "./commands.ts";
 import { type Entry, hasValue, load, parsePr, save, sessionPidFile, stopSession } from "./entry.ts";
-import { Flock, SlotLock, entryLock } from "./lock.ts";
+import { Flock, SlotLock, entryLock, running } from "./lock.ts";
 import { slots } from "./slots.ts";
 import { MINUTE, clip, die, iso, lines, now, print, readText, run, sleep, squash, writeText } from "./util.ts";
 
@@ -80,6 +80,9 @@ function briefVars(e: Entry, head: string, slot: string | null): Record<string, 
     pr: e.pr, url: `https://github.com/${REPO}/pull/${e.pr}`, lane: e.lane, head, dossier: path.join(DOSSIER, e.pr),
     clone: CLONE, nc: NC, bank: BANK_SCRIPT, reference: REFERENCE, ref: `refs/review-bank/${e.pr}`,
     slot: slot ? `${slot} (slot ${slotName(slot)}), held for you; build and run only there` : "none",
+    slotsnote: SLOT_LIMIT === 0
+      ? "- This bank has no build slots: put a run under Open questions, not Needs a run, unless it can wait for the user."
+      : "",
     exec: slot ? `${BANK_SCRIPT} slot exec ${slotName(slot)} ${e.pr}` : "(no slot)",
     rereview: hasValue(e.rereview_from)
       ? `This is a re-review: the user's last decisive review was at ${e.rereview_from}. Focus on what changed since.`
@@ -261,7 +264,18 @@ function refuseWhileOpen(pr: string): void {
 function sessionLock(pr: string): Flock {
   const lock = new Flock(`session-${pr}`);
   if (!lock.acquire(false)) die(`a session command for #${pr} is already running`, 3);
+  const others = runningSessions().filter((n) => n !== pr);
+  if (others.length >= SESSION_LIMIT) {
+    lock.release();
+    die(`the ${PROFILE} profile runs ${SESSION_LIMIT} session(s) at a time; #${others.join(", #")} is running`, 3);
+  }
   return lock;
+}
+
+// PRs whose review session's agent is running now.
+function runningSessions(): string[] {
+  return fs.readdirSync(LOCKS).map((f) => /^session-(\d+)\.pid$/.exec(f)?.[1]).filter((n): n is string => Boolean(n))
+    .filter((n) => running(`session-${n}`));
 }
 
 // Edit the entry under its lock, if it is still prepared against head in one

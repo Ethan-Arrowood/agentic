@@ -1,5 +1,5 @@
 // The tick: the loop's unit of work, and its backoff when nothing changes.
-import { TICK_BACKOFF_BASE_MINUTES, TICK_BACKOFF_MAX_MINUTES, TICK_GRACE_MINUTES } from "./config.ts";
+import { LEAN, TICK_BACKOFF_BASE_MINUTES, TICK_BACKOFF_MAX_MINUTES, TICK_GRACE_MINUTES } from "./config.ts";
 import { listCmd } from "./commands.ts";
 import { imageTick } from "./images.ts";
 import { Flock } from "./lock.ts";
@@ -62,7 +62,9 @@ export async function tickCmd(target: number, refresh: boolean): Promise<void> {
       changed ||= l !== "sync: no changes" && l !== "sync: no open entries";
     }
     print(`  cq CI: ${refreshCqCi()}`);
-    try {
+    if (LEAN) {
+      print("  image: skipped (lean profile)");
+    } else try {
       for (const l of await imageTick()) {
         print(`  image: ${l}`);
         // A pull or move started or running, or a slot released.

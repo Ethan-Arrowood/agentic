@@ -2315,6 +2315,91 @@ describe("sessions", { concurrency: 1 }, () => {
     assert.equal(b.runBank(["session", "close", "5"], { check: false }).returncode, 5);
   });
 
+  test("sessions may write the work folder, which outlives the dossier", () => {
+    preparing();
+    turns({ prepare: [{ write: { "draft.md": DRAFT } }], verify: [{ write: { "summary.md": SUMMARY } }] });
+    b.runBank(["session", "start", "5"]);
+    const work = path.join(b.bank, "work", "5");
+    assert.ok(exists(work));
+    for (const c of claudeCalls()) {
+      assertIn(`Write(/${work}/**)`, opt(c.argv, "--allowedTools")!);
+      assert.ok(c.argv.some((a: string, i: number) => a === work && c.argv[i - 1] === "--add-dir"));
+      assertIn(work, c.prompt);
+    }
+    writeText(path.join(work, "probe.js"), "// a probe\n");
+    b.runBank(["set", "5", "state=done", "disposition=skipped"]);
+    assert.ok(!exists(path.join(b.bank, "dossier", "5")));
+    assert.ok(exists(path.join(work, "probe.js")));
+  });
+
+  test("archive --delete removes the work folder", () => {
+    const work = path.join(b.bank, "work", "5");
+    fs.mkdirSync(work, { recursive: true });
+    writeText(path.join(work, "run.log"), "ok\n");
+    b.writeEntry(5, { state: "ready", session: "claude:p", session_cwd: path.join(b.bank, "sessions") });
+    b.runBank(["session", "archive", "5"]);
+    assert.ok(exists(work));
+    assertIn(`${work} deleted`, b.runBank(["session", "archive", "5", "--delete"]).stdout);
+    assert.ok(!exists(work));
+  });
+
+  test("a hold or done entry keeps the inputs of an open session until close", () => {
+    const cwd = path.join(b.bank, "sessions");
+    fs.mkdirSync(cwd, { recursive: true });
+    const d = path.join(b.bank, "dossier", "5");
+    for (const [cmd, state] of [[["hold", "5", "--until", "2099-01-01T00:00:00Z"], "waiting"],
+      [["set", "5", "state=done", "disposition=skipped"], "done"]] as const) {
+      b.writeEntry(5, { state: "ready", session: "claude:abcdef0123", session_cwd: cwd });
+      fs.mkdirSync(d, { recursive: true });
+      writeText(path.join(d, "test-x.js"), "// rebuilt\n");
+      b.runBank(["session", "open", "5"]);
+      b.runBank([...cmd]);
+      assert.equal(b.entry(5).state, state);
+      assert.ok(exists(path.join(d, "test-x.js")), `${state}: the dossier went while the session was open`);
+      assert.ok(JSON.parse(readText(path.join(b.bank, "locks", "open-5.json"))).inputs_owed);
+      assertIn(`the entry is ${state}: dropped its dossier`, b.runBank(["session", "close", "5"]).stdout);
+      assert.ok(!exists(d));
+    }
+  });
+
+  test("close keeps the inputs of an entry that is no longer done", () => {
+    const cwd = path.join(b.bank, "sessions");
+    fs.mkdirSync(cwd, { recursive: true });
+    const d = path.join(b.bank, "dossier", "5");
+    fs.mkdirSync(d, { recursive: true });
+    b.writeEntry(5, { state: "ready", session: "claude:abcdef0123", session_cwd: cwd });
+    b.runBank(["session", "open", "5"]);
+    assertNotIn("dropped", b.runBank(["session", "close", "5"]).stdout);
+    assert.ok(exists(d));
+  });
+
+  test("prefetch moves what sessions added to the old dossier into the work folder", () => {
+    const head = b.makeClone();
+    b.cache("release-lines.txt", "active release lines: v22 v24 v26\n");
+    b.rules(b.prefetchRules(head));
+    b.writeEntry(5, { state: "stale", head: "a".repeat(40) });
+    const d = path.join(b.bank, "dossier", "5");
+    fs.mkdirSync(d, { recursive: true });
+    writeText(path.join(d, "meta.json"), JSON.stringify({ head: "a".repeat(40) }));
+    writeText(path.join(d, "pr.json"), "{}");
+    // A rebuild for another head, then two for the same one (a crashed session prepared again).
+    for (let i = 0; i < 3; i++) {
+      writeText(path.join(d, "draft.md"), `## draft ${i}\n`);
+      fs.mkdirSync(path.join(d, "runs"), { recursive: true });
+      writeText(path.join(d, "runs", "repro.sh"), `echo ${i}\n`);
+      assertIn("moved 2 session file(s)", b.runBank(["prefetch", "5"]).stdout);
+    }
+    const work = path.join(b.bank, "work", "5");
+    const kept = path.join(work, `from-${"a".repeat(12)}`);
+    assert.equal(readText(path.join(kept, "draft.md")), "## draft 0\n");
+    assert.equal(readText(path.join(kept, "runs", "repro.sh")), "echo 0\n");
+    assert.equal(readText(path.join(work, `from-${head.slice(0, 12)}`, "runs", "repro.sh")), "echo 1\n");
+    assert.equal(readText(path.join(work, `from-${head.slice(0, 12)}-2`, "draft.md")), "## draft 2\n");
+    assert.ok(!exists(path.join(d, "draft.md")));
+    assert.ok(!exists(path.join(kept, "pr.json")));
+    assert.ok(exists(path.join(d, "pr.json")));
+  });
+
   test("open explains an untrusted session folder", () => {
     b.writeEntry(5, { state: "ready", session: "claude:abcdef0123", session_cwd: path.join(b.bank, "sessions") });
     const p = b.runBank(["session", "open", "5"], { check: false, env: { ...b.env, FAKE_UNTRUSTED: "1" } });

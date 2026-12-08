@@ -6,7 +6,8 @@ describes it.
 Check:
 - Each finding: open the cited line at the PR head (git -C {{clone}} show {{ref}}:<path>) and confirm
   the code says what the finding claims. A finding that depends on behavior is verified by running it
-  in the slot, if you have one, or moves to "Needs a run". A finding you can't confirm moves to
+  in the slot, if you have one, or moves to "Needs a run". Save your run scripts and logs in
+  {{work}}/, and check that a finding's cited script or log there says what the finding claims. A finding you can't confirm moves to
   "Unverified", with the reason.
 - Process facts (CI, approvals, required reviews, labels, mergeable, conflicts, push times): take them
   from pr.json, discussion.json, ci.txt, gates.json, timeline.json, and metadata.txt, not from the

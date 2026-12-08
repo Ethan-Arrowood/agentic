@@ -52,13 +52,17 @@ export const DOSSIER = path.join(BANK, "dossier");
 export const CACHE = path.join(BANK, "cache");
 export const LOCKS = path.join(BANK, "locks");
 export const ARCHIVE = path.join(BANK, "archive");
+// What review sessions make for a PR (run scripts, logs, probes, rebuilt
+// tests), in work/<pr>/. Unlike the dossier, it outlives a rebuild and a done
+// entry: only session archive --delete removes it.
+export const WORK = path.join(BANK, "work");
 // The working directory of every review session. Resuming one needs the same
 // directory, so it is fixed, not a slot.
 export const SESSIONS = path.join(BANK, "sessions");
 export const BRIEFS = path.join(SCRIPTS, "briefs");
 
 export function ensureBankDirs(): void {
-  for (const d of [PRS, DOSSIER, CACHE, LOCKS, ARCHIVE, SESSIONS]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [PRS, DOSSIER, CACHE, LOCKS, ARCHIVE, WORK, SESSIONS]) fs.mkdirSync(d, { recursive: true });
 }
 
 export const REPO = env("REPO", "nodejs/node");

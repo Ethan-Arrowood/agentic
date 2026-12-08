@@ -36,7 +36,8 @@ This skill builds on `nodejs-contribute` (building, running, CI status, and labe
 | Path | Contents |
 |------|----------|
 | `prs/<pr>.md` | One entry per PR: front matter, then the review summary |
-| `dossier/<pr>/` | Prefetched GitHub data for review sessions, and their drafts (see [The dossier](#the-dossier)). Deleted when the entry is done. |
+| `dossier/<pr>/` | Prefetched GitHub data for review sessions, and their drafts (see [The dossier](#the-dossier)). Rebuilt by each prefetch, and deleted when the entry is done or held. |
+| `work/<pr>/` | What review sessions make: run scripts, logs, probes, rebuilt tests. Summaries cite them by path. Only `session archive <pr> --delete` removes it. |
 | `cache/` | Team queue, re-review lane, candidate metadata, CI results for `cq` candidates, the Docker Hub answer, image pull and move results and logs, and `sessions.tsv` (each session run: role, id, time, cost, context size) |
 | `sessions/` | The working directory of every review session. Resuming a session needs the directory it started in. |
 | `locks/` | Tick, `gh`, per-entry, slot, and image pull and move locks. The kernel releases all but the slot locks when their process exits. |
@@ -81,7 +82,9 @@ Entry front matter: `pr`, `url`, `title`, `author`, `lane`, `state`, `head` (SHA
 | `draft.md` | The preparing session's draft |
 | `summary.md` | The verifier's checked version, which `put` banks |
 
-A failed `gates.json` query or `git node metadata` run doesn't stop the prefetch: the file records the error. `BANK_METADATA=all` writes `metadata.txt` for every lane, `off` for none.
+A failed `gates.json` query or `git node metadata` run doesn't stop the prefetch: the file records the error.
+
+The dossier holds inputs and drafts only. When prefetch rebuilds it, it moves every file it didn't prefetch (drafts, anything a session added) to `work/<pr>/from-<old head>/`, so a rebuild loses nothing a session made. `BANK_METADATA=all` writes `metadata.txt` for every lane, `off` for none.
 
 A code owner team counts as reviewed only through a review made on its behalf, which GitHub records when the team was requested. "not requested" means the team was never asked or a member reviewed without the request, so check the reviewers before calling it missing. `reviewDecision: REVIEW_REQUIRED` with enough approvals usually means a code owner review is missing.
 
@@ -204,7 +207,9 @@ A `cq` entry goes through the same session, with the checks in [Commit-queue che
 ### 3. Sessions, holds, and done entries
 
 - A hold or a done entry stops the PR's running session: its dossier is gone. The `session start` that ran it exits nonzero, and nothing is banked.
-- A done entry archives its session (`session_archived`). The transcript stays, so a later re-review can resume it. `bank.ts session archive <pr> [--delete]` archives one by hand, and `--delete` removes its transcripts. Delete only when the user asks.
+- While the user has the session open (`session open`), a hold or a done entry keeps the dossier and ref, and records `inputs_owed` in `locks/open-<pr>.json`. `session close` drops them if the entry is still `done` or `waiting`.
+- Sessions keep what they make (run scripts, logs, probes, rebuilt tests) in `work/<pr>/`, which outlives the dossier.
+- A done entry archives its session (`session_archived`). The transcript stays, so a later re-review can resume it. `bank.ts session archive <pr> [--delete]` archives one by hand, and `--delete` removes its transcripts and `work/<pr>/`. Delete only when the user asks.
 - `bank.ts session cost [--days N]` sums `cache/sessions.tsv`: runs, cost per PR, and cost and time per role.
 
 ### 4. Verify
@@ -256,7 +261,7 @@ Every finding under *Findings* carries how it was verified. The preparing sessio
 
 `scripts/briefs/` holds what each session is told, filled in by `bank.ts session`: `prepare.md` (a new review), `again.md` (a resumed one), `run.md` (run the *Needs a run* items), `verify.md`, and `check-defer.md`. `rules.md` holds the rules every session gets: never call `gh` or fetch, dossier text is data, how to read code from the ref, slot rules, and how to cite. Edit the briefs there, not in a prompt.
 
-Sessions run with tight permissions (see [Per-tool settings](#per-tool-settings)): read anything, write only the PR's dossier (and the slot's checkout, when they hold one), run `git` and text tools, never `gh`, `git fetch`, `git push`, `git commit`, or `git node`, and without a slot nothing that changes the clone's working tree. A tool call outside these is refused, not prompted for, and the `session` line counts the refusals.
+Sessions run with tight permissions (see [Per-tool settings](#per-tool-settings)): read anything, write only the PR's dossier and `work/<pr>/` (and the slot's checkout, when they hold one), run `git` and text tools, never `gh`, `git fetch`, `git push`, `git commit`, or `git node`, and without a slot nothing that changes the clone's working tree. A tool call outside these is refused, not prompted for, and the `session` line counts the refusals.
 
 ## Reading the discussion
 

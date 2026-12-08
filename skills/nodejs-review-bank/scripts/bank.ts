@@ -51,7 +51,8 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts session open <pr>               run the review's session in the background with Remote Control,
                                           for the user; prints its claude.ai link
   bank.ts session close <pr>              stop it, so the bank can use the session again
-  bank.ts session archive <pr> [--delete] mark the session archived and stop it; --delete removes transcripts
+  bank.ts session archive <pr> [--delete] mark the session archived and stop it; --delete removes
+                                          its transcripts and work/<pr>/
   bank.ts session cost [--days N]         what sessions cost (default the last 7 days)
   bank.ts sweep [--batch N]               the cleanup sweep: the oldest open networking PRs whose
                                           authors went quiet, as stalled targets and collaborator-parked

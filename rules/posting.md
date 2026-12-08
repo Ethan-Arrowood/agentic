@@ -62,6 +62,12 @@ For any text that will be published, the policy means:
 
 For code, the policy means: before I open a PR, make sure I've reviewed the diff, and walk me through anything I haven't.
 
+For commits, the policy means: I write the core of every commit message, and I make the commit. Leave your edits uncommitted and outline the message, as in step 1. Once I've committed:
+
+- You may amend my commit to apply the fixes [Editing my text](writing.md#editing-my-text) allows: spelling, typos, wrapping, trailer format, and factual fixes to identifiers and links. List each fix, and say that the SHA changed.
+- Never amend a commit that's already pushed without asking.
+- Never author a commit, or change the message's wording, meaning, or structure. Give those as suggestions for me to make.
+
 ## Exceptions
 
 For some work you may write the text yourself, such as Harper repos or specific personal projects. That has to come from a more specific rule (an org rule or a repo's `AGENTS.md` or other agent instruction file) or from me for the current task. Without one, Human Voice applies. [Permission](#permission) still applies unless that rule explicitly says otherwise.

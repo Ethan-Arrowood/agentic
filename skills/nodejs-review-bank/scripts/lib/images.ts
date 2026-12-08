@@ -2,7 +2,9 @@
 // out/, so the image's age sets the cost of every first build. The tick pulls a
 // newer nightly when no slot is held, then moves free slots to it one at a time
 // (devc.sh down, then build). Both run in the background. Neither touches a held
-// slot: a move holds its slot itself, as owner image-move.
+// slot: a move holds its slot itself, as owner image-move. The lean profile
+// skips Docker Hub and the pull, but still moves its slot to a newer local
+// image, which only a pull by the user brings.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -106,21 +108,23 @@ function startWorker(args: string[], log: string): void {
   }
 }
 
-// Pull a newer nightly when no slot is held, then move one free slot that
-// is on an older image. Returns report lines.
-export async function imageTick(): Promise<string[]> {
+// Pull a newer nightly when no slot is held (unless pull is false), then
+// move one free slot that is on an older image. Returns report lines.
+export async function imageTick(pull = true): Promise<string[]> {
   const out = reclaimMoves();
   const rows: SlotRow[] = slots().filter(([, p]) => fs.existsSync(p))
     .map(([name, p]) => ({ name, path: p, holder: new SlotLock(name).holder() }));
   const info = new Map(rows.map((r) => [r.name, devcInfo(r.path)]));
+  if (!rows.length) return [...out, "no slots; skipped"];
   const first = rows.find((r) => info.get(r.name));
   if (!first) return [...out, "no slot checkout answered devc.sh image; skipped"];
   const local = info.get(first.name)!;
   if ((local.image_id ?? "missing") === "missing") {
     return [...out, `${DEVC_IMAGE} not found (missing, or the engine is down); a pull needs the user (about 10 GB)`];
   }
-  const hub = await hubInfo();
   let line = `local ${local.image_id} built ${clip(local.image_created || "?", 16)}`;
+  if (!pull) return [...out, `${line}; no Docker Hub check or pull (lean profile)`, ...moveOne(rows, info, local.image_id!)];
+  const hub = await hubInfo();
   if (hub.last_updated) line += `, Docker Hub updated ${clip(hub.last_updated, 16)}`;
   if (hub.error) line += ` (check failed: ${clip(hub.error, 80)})`;
   const held = rows.filter((r) => r.holder).map((r) => `slot ${r.name} for #${r.holder!.pr}`);

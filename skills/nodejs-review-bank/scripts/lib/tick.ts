@@ -1,9 +1,10 @@
 // The tick: the loop's unit of work, and its backoff when nothing changes.
 import { LEAN, TICK_BACKOFF_BASE_MINUTES, TICK_BACKOFF_MAX_MINUTES, TICK_GRACE_MINUTES } from "./config.ts";
-import { listCmd } from "./commands.ts";
+import { listCmd, nextToPresent } from "./commands.ts";
+import { BY_HAND, entries } from "./entry.ts";
 import { imageTick } from "./images.ts";
 import { Flock } from "./lock.ts";
-import { plan, queueDue, refreshCi, refreshQueue, refreshRereview } from "./queue.ts";
+import { plan, planRoom, queueDue, refreshCi, refreshQueue, refreshRereview } from "./queue.ts";
 import { sync } from "./sync.ts";
 import { BankError, MINUTE, clip, die, isSystemError, iso, now, parseIso, print, readCacheJson, writeCacheJson } from "./util.ts";
 
@@ -42,13 +43,17 @@ function recordTick(changed: boolean): string {
     st = { quiet, next_due: due, last: iso(now()) };
   }
   writeCacheJson("tick.json", st);
+  // Lean has no loop: the next tick is the next `next`.
+  if (LEAN) return `tick: ${st.quiet ? `quiet (${st.quiet} in a row)` : "changes this tick"}; the next tick runs with the next bank.ts next`;
   if (!st.quiet) return "tick: changes this tick; next tick on the normal cadence";
   if (!st.next_due) return `tick: quiet (${st.quiet} in a row); next tick on the normal cadence`;
   return `tick: quiet (${st.quiet} in a row); backing off, next real tick at ${st.next_due}`;
 }
 
 // One tick: refresh the candidates, sync, check CI and the image, then plan.
-export async function tickCmd(target: number, refresh: boolean): Promise<void> {
+// presenting: next presents an entry after the tick, which frees its place,
+// so cq candidates' CI is worth checking for the plan after it.
+export async function tickCmd(target: number, refresh: boolean, presenting = false): Promise<void> {
   const lock = new Flock("tick");
   if (!lock.acquire(false)) die("another tick is running", 0);
   let changed = false;
@@ -61,11 +66,11 @@ export async function tickCmd(target: number, refresh: boolean): Promise<void> {
       print(l.startsWith("  ") ? l : `  ${l}`);
       changed ||= l !== "sync: no changes" && l !== "sync: no open entries";
     }
-    print(`  CI: ${refreshCi()}`);
-    if (LEAN) {
-      print("  image: skipped (lean profile)");
-    } else try {
-      for (const l of await imageTick()) {
+    const pick = presenting ? nextToPresent(entries()) : null;
+    const freeing = pick && !BY_HAND.has(pick.lane) ? 1 : 0;
+    print(`  CI: ${refreshCi(planRoom(target, freeing) > 0)}`);
+    try {
+      for (const l of await imageTick(!LEAN)) {
         print(`  image: ${l}`);
         // A pull or move started or running, or a slot released.
         changed ||= ["pulling", "pull running", "moving", "released"].some((w) => l.includes(w));

@@ -62,7 +62,7 @@ export function profileCmd(args: string[]): void {
     print(`profile: ${PROFILE} (from ${source}): target ${BANK_TARGET}, ` +
       `${SLOT_LIMIT === Infinity ? "every" : SLOT_LIMIT} slot(s), ` +
       `${SESSION_LIMIT === Infinity ? "any number of" : SESSION_LIMIT} session(s) at a time` +
-      (PROFILE === "lean" ? ", no image upkeep, prepares on request (bank.ts next)" : ", a loop of ticks"));
+      (PROFILE === "lean" ? ", moves its slot to a newer local image but never pulls, prepares on request (bank.ts next)" : ", a loop of ticks"));
     print(`suggested: ${sProfile}${sSlots === null ? "" : ` with ${sSlots} slot(s)`} (${why})`);
     return;
   }
@@ -85,7 +85,7 @@ export function profileCmd(args: string[]): void {
 export async function nextCmd(target: number): Promise<void> {
   const cur = entries().find((e) => e.state === "presented");
   if (cur) die(`#${cur.pr} is still presented; record its disposition first (sync, or set ${cur.pr} state=done disposition=skipped)`);
-  await tickCmd(target, false);
+  await tickCmd(target, false, true);
   print("");
   try {
     present();

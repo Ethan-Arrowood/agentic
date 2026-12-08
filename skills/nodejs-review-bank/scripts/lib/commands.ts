@@ -96,20 +96,26 @@ function dossierHead(pr: string): string | null {
   }
 }
 
+// The entry present shows next: the top awake ready one, else the top
+// awake needs-run one.
+export function nextToPresent(es: Entry[]): Entry | null {
+  const awake = es.filter((e) => !snoozed(e));
+  const ready = sortBy(awake.filter((e) => e.state === "ready"), rankKey);
+  return ready[0] ?? sortBy(awake.filter((e) => e.state === "needs-run"), rankKey)[0] ?? null;
+}
+
 export function present(): void {
   using presentLock = new Flock("present").enter();
   const es = entries();
   const cur = es.find((e) => e.state === "presented");
   if (cur) die(`#${cur.pr} is still presented; record its disposition first (sync, or set ${cur.pr} state=done disposition=skipped)`);
-  const awake = es.filter((e) => !snoozed(e));
-  let ready = sortBy(awake.filter((e) => e.state === "ready"), rankKey);
-  if (!ready.length) ready = sortBy(awake.filter((e) => e.state === "needs-run"), rankKey);
-  if (!ready.length) {
+  const pick = nextToPresent(es);
+  if (!pick) {
     const asleep = es.filter((e) => (e.state === "ready" || e.state === "needs-run") && snoozed(e)).length;
     die(`nothing ready${asleep ? ` (${asleep} snoozed)` : ""}`, 3);
   }
-  using lock = entryLock(ready[0].pr).enter();
-  const e = load(ready[0].pr)!;
+  using lock = entryLock(pick.pr).enter();
+  const e = load(pick.pr)!;
   // A sync or set may have changed it while this waited for the lock.
   if (!(e.state === "ready" || e.state === "needs-run") || snoozed(e)) {
     die(`#${e.pr} changed to ${e.state} while presenting; run present again`, 6);

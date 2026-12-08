@@ -55,7 +55,10 @@ function writeAll(fd: number, s: string): void {
     try {
       off += fs.writeSync(fd, b, off);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EAGAIN") throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      // The reader went away (bank.ts list | head): stop quietly, like other CLIs.
+      if (code === "EPIPE") process.exit(0);
+      if (code !== "EAGAIN") throw err;
       sleep(0.01);
     }
   }

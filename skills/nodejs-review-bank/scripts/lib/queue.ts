@@ -229,11 +229,13 @@ export function landingAt(created: string | null | undefined, labels: string[]):
 // would skip anyway. plan and sync's wake check read the cache. A hold
 // needs its own check: an approval holds on CI in any lane, and the PR
 // may not be a cq candidate (one approval, or commit-queue added).
-export function refreshCi(): string {
+// Without room (candidates false), plan prepares no candidate, so only the
+// holds are checked.
+export function refreshCi(candidates = true): string {
   const ci = readCi(), bank = new Map(entries().map((e) => [e.pr, e]));
   const heldOnCi = (e: Entry | null): e is Entry => e?.state === "waiting" && wakeConditions(e).ci !== undefined;
   const heads = new Map<string, string>();
-  for (const c of rankedCandidates()) {
+  for (const c of candidates ? rankedCandidates() : []) {
     const e = bank.get(c.pr) ?? null;
     if (c.lane !== "cq" || (e && e.state !== "done" && !heldOnCi(e)) || skipReason(c, e)) continue;
     heads.set(c.pr, c.head);
@@ -253,7 +255,8 @@ export function refreshCi(): string {
   }
   writeCacheJson("ci.json", ci);
   const waiting = todo.length - checks.length;
-  return `${checks.length} PR(s) checked${waiting > 0 ? `, ${waiting} waiting` : ""}`;
+  return `${checks.length} PR(s) checked${waiting > 0 ? `, ${waiting} waiting` : ""}` +
+    (candidates ? "" : " (cq candidates skipped: no room to prepare one)");
 }
 
 // Inspector and diagnostics_channel PRs: by title prefix, or when every
@@ -329,14 +332,22 @@ export function skipReason(c: Candidate, e: Entry | null): string | null {
 
 // The PREPARE lines (with --all, SKIP, WAIT, and SCREEN lines too), and the
 // count of eligible candidates per lane.
+// Places plan can fill with candidates: the target less the active entries
+// and the stale ones it re-prepares first. Screen and conflict entries need
+// no preparation, so they don't use the bank's room. freeing: places about
+// to be freed (next presents an entry after its tick).
+export function planRoom(target = BANK_TARGET, freeing = 0, es: Entry[] = entries()): number {
+  const active = es.filter((e) => ACTIVE.has(e.state) && e.state !== "stale" && !BY_HAND.has(e.lane)).length;
+  const stale = es.filter((e) => e.state === "stale").length;
+  return Math.max(0, target - active - stale + freeing);
+}
+
 export function plan(target = BANK_TARGET, showAll = false): [string[], string] {
   const bank = new Map(entries().map((e) => [e.pr, e]));
   const byRank = sortBy(bank.values(), rankKey);
   const ci = readCi();
-  // Screen and conflict entries need no preparation, so they don't use the bank's room.
-  const active = [...bank.values()].filter((e) => ACTIVE.has(e.state) && e.state !== "stale" && !BY_HAND.has(e.lane));
   const lines = byRank.filter((e) => e.state === "stale").map((e) => `PREPARE ${e.pr} lane=${e.lane} (stale: re-prepare)`);
-  const room = Math.max(0, target - active.length - lines.length);
+  const room = planRoom(target, 0, [...bank.values()]);
   const fresh: Candidate[] = [], skipped: [Candidate, string][] = [];
   for (const c of rankedCandidates()) {
     const e = bank.get(c.pr) ?? null;

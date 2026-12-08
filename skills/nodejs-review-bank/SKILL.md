@@ -142,7 +142,7 @@ The bank runs in one of two profiles:
 | Prepared ahead (`BANK_TARGET`) | 6 | 1 |
 | Slots | every row of `slots.tsv` | the first one, or none |
 | Sessions at once | several (see [Per-tool settings](#per-tool-settings)) | one, enforced by `bank.ts session` |
-| Image pulls and moves | each tick | none |
+| Image pulls and moves | each tick | no Docker Hub check or pull; each `next` moves a free slot to a newer local image |
 | Ticks | a loop | none: `bank.ts next` when the user asks |
 
 `lean` is the old sequential queue on a small machine: the user asks for the next review, the bank presents the one it prepared, and prepares the one after it while they read.
@@ -156,7 +156,7 @@ The suggestion is `lean` under 8 CPUs or 16 GB of memory, and `lean --slots 0` w
 
 ## The tick
 
-A tick is idempotent. In the `full` profile, run it on a loop (see [Per-tool settings](#per-tool-settings)); missing one costs nothing. In `lean`, `bank.ts next` runs one tick when the user asks for a review.
+A tick is idempotent. In the `full` profile, run it on a loop (see [Per-tool settings](#per-tool-settings)); missing one costs nothing. In `lean`, `bank.ts next` runs one tick when the user asks for a review, and the tick's last line says the next one runs with the next `next`.
 
 **Backoff when quiet.** A tick where nothing changed (no woken hold, no landed, closed, or done entry, no recorded disposition, no stale entry, no `PREPARE` line, no image pull or move) counts as quiet. After the second quiet tick in a row, the next real tick waits twice the loop's cadence (`TICK_BACKOFF_BASE_MINUTES`, 20), then doubles again up to `TICK_BACKOFF_MAX_MINUTES` (240): 40, 80, 160, then 240 minutes. A tick fired before then prints one line saying when the next real tick is due, and makes no `gh` call. Any change resets the backoff, and so do `sync`, `present`, `prefetch`, `put`, `set`, `hold`, and `unhold`, since they mean the user is active. `tick --now` runs a real tick at once. Overnight and outside work hours the bank doesn't need to be current to the minute.
 
@@ -173,7 +173,7 @@ It takes a lock, so overlapping ticks exit early. Then it:
   - **Failed refreshes back off:** an `INCOMPLETE` run or a failed metadata fetch is recorded in `cache/queue-attempt.json`, and the next try waits 2, then 4, then 8 hours (`REFRESH_RETRY_HOURS`, `REFRESH_RETRY_MAX_HOURS`). The `team queue:` line shows the failure count, the error, and the next try. `--refresh` forces one anyway.
 - Rebuilds the re-review lane every tick (one search and a few GraphQL calls).
 - Syncs every open entry in one GraphQL batch: drops PRs that merged, closed, or became drafts, and PRs by the user. In nodejs, closed usually means landed (`nodejs-contribute`, *Landing*). Marks an entry `stale` when its head moved since preparation. Reads back the user's reviews, label changes, and comments since the entry was created, records them as the `disposition`, and marks the entry `done`, or `waiting` after an approval at a head that can't land yet. It checks each `waiting` entry's wake conditions (see [Holds](#holds)). A `cq` or `rereview` entry is also done once anyone adds the `commit-queue` label itself (not `commit-queue-squash`, `-rebase`, or `-failed`). A `rereview-asap` entry isn't: the changes the user requested block the queue until they review again. Each entry is re-read under its lock before it's saved, so a `put`, `present`, or `set` made during the query isn't lost. An entry prefetched again during the query is left for the next sync.
-- Checks CI with `ci-status.sh` for up to 5 PRs whose result is missing, for another head, or over 30 minutes old, oldest result first: `cq` candidates with no open entry, and every entry held on `ci`, in any lane. A result counts for the head `ci-status.sh` reports.
+- Checks CI with `ci-status.sh` for up to 5 PRs whose result is missing, for another head, or over 30 minutes old, oldest result first: `cq` candidates with no open entry, and every entry held on `ci`, in any lane. It skips the `cq` candidates when `plan` has no room to prepare one, counting the place `next` frees when it presents an entry after its tick. A result counts for the head `ci-status.sh` reports.
 - Keeps the slots on the latest nightly image (see [Slot images](#slot-images)).
 - Prints the bank, a count of eligible candidates per lane, and `PREPARE <pr> lane=<lane>` lines: stale entries first, then new candidates in priority order, up to `BANK_TARGET` (6) active entries. A candidate is skipped while its entry is open, or when the user already acted on its current head in the same kind of lane. The cached team queue can be up to `REFRESH_MINUTES` old, so when an entry saw the PR more recently, the entry's head and state win: a PR the bank saw land or close isn't planned again. An approval in a review lane doesn't cover the commit-queue check, so the PR can still come back as `cq`. A `cq` candidate waits until CI is green at its head and the landing wait is over (see [Holds](#holds)). A held PR isn't planned. `bank.ts plan --all` lists each skip with its reason, and each hold.
 
@@ -304,6 +304,8 @@ Slot builds start from the devcontainer image's prebuilt `out/`, so the image's 
 1. Asks Docker Hub for the `nightly` tag at most every `IMAGE_CHECK_MINUTES` (60), and caches the answer.
 2. When the tag is another image, pushed after the local one was built, and no slot is held, starts `devc.sh pull` in the background (about 2 minutes, log `cache/image-pull.log`). While a slot is held, the pull and any moves wait. A failed pull is retried after `IMAGE_CHECK_MINUTES`.
 3. Once no pull is running, moves one free slot whose container is on an older image: it holds the slot as `image-move`, then runs `devc.sh down` and `devc.sh build` in the background (3 to 5 minutes, log `cache/image-move-<slot>.log`) and releases it. A slot waits when it's held, has changes, isn't on `main` or detached, or something runs in its container. A failed move is retried after `IMAGE_CHECK_MINUTES`. One move at a time, so other slots stay free.
+
+In `lean`, a tick skips steps 1 and 2: only a pull by the user brings a newer local image, and step 3 then moves the slot to it during a `bank.ts next`.
 
 Nothing here touches a held slot. `slot acquire any` prefers a slot on the local image, and warns when it hands out an older one. `slot status` shows each container's image, the commit it was built from, and how far that is behind `upstream/main`. A slot left held as `image-move` by a lost worker is released after 60 seconds.
 

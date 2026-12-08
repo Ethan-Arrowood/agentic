@@ -824,6 +824,15 @@ describe("bank", { concurrency: 1 }, () => {
     }
   });
 
+  test("a closed pipe ends output quietly", async () => {
+    for (const n of [1, 2, 3]) b.writeEntry(n, { state: "ready" });
+    const p = b.popenBank(["list"]);
+    p.child.stdout!.destroy();
+    const r = await p.communicate(30);
+    assert.equal(r.returncode, 0, r.stderr);
+    assertNotIn("EPIPE", r.stderr);
+  });
+
   test("set rejects bad values", () => {
     b.writeEntry(5);
     for (const kv of ["snooze_until=tomorrow", "state=bogus", "lane=nowhere"]) {
@@ -2285,7 +2294,8 @@ describe("sessions", { concurrency: 1 }, () => {
     turns({ prepare: [{ sleep: 20, write: { "draft.md": DRAFT } }], verify: [{ write: { "summary.md": SUMMARY } }] });
     const p = b.popenBank(["session", "start", "5"]);
     const pid = path.join(b.bank, "locks", "session-5.pid");
-    for (let i = 0; i < 100 && !exists(pid); i++) await sleep(100);
+    // The pid file appears at spawn; the fake logs its call once it has started.
+    for (let i = 0; i < 100 && !(exists(pid) && claudeCalls().length); i++) await sleep(100);
     assert.ok(exists(pid), "the session never started");
     b.runBank(["hold", "5", "--until-reviews", "1"]);
     const r = await p.communicate(15);
@@ -2606,14 +2616,47 @@ describe("profiles", { concurrency: 1 }, () => {
     assertNotIn("slot 1:", b.runBank(["slot", "status"]).stdout);
   });
 
-  test("lean skips image upkeep", () => {
+  test("lean moves its slot to a newer local image but never pulls", async () => {
     b.makeSlots("1", "2");
     b.devcState({ slots: { 1: { container_image: "0".repeat(12) }, 2: { container_image: "0".repeat(12) } } });
     b.hubSays();
     b.cache("queue.stamp", ago({ minutes: 1 }));
     lean();
-    assertIn("image: skipped (lean profile)", b.runBank(["tick"]).stdout);
-    assert.deepEqual(b.devcCalls(), []);
+    const out = b.runBank(["tick"]).stdout;
+    assertIn("no Docker Hub check or pull (lean profile)", out);
+    assertIn("slot 1: moving from 000000000000 to 111111111111", out);
+    await b.waitFor(() => !exists(path.join(b.bank, "locks", "slot-1")), "the slot release");
+    assert.deepEqual(b.devcCalls("pull"), []);
+    assert.deepEqual([...b.devcCalls("down"), ...b.devcCalls("build")], [["slot1", "down"], ["slot1", "build"]]);
+    assert.ok(!exists(path.join(b.bank, "cache", "image-hub.json")), "lean asked Docker Hub");
+  });
+
+  test("a lean tick names next, not a loop's cadence", () => {
+    lean();
+    candidates(6);
+    const out = b.runBank(["next"]).stdout;
+    assertIn("the next tick runs with the next bank.ts next", out);
+    assertNotIn("cadence", out);
+  });
+
+  test("next checks cq ci only when presenting leaves room", () => {
+    lean();
+    b.reviewed(b.rereviewRow(9));
+    b.cache("queue.stamp", ago({ minutes: 1 }));
+    const ci = () => JSON.parse(readText(path.join(b.bank, "cache", "ci.json")));
+    // 5 is being prepared and 6 is ready: presenting 6 still leaves 5 in lean's one place.
+    b.writeEntry(5, { state: "preparing", lease: ago({ minutes: 1 }) });
+    b.writeEntry(6, { state: "ready" }, "## Review of 6\n");
+    b.rules([b.syncRule(prNode(5, A), prNode(6, A))]);
+    const full = b.runBank(["next"]).stdout;
+    assertIn("cq candidates skipped: no room", full);
+    assertNotIn("9", Object.keys(ci()));
+    // Only 6, ready: presenting it frees the place, so 9's CI is checked.
+    b.runBank(["set", "6", "state=done", "disposition=skipped"]);
+    b.writeEntry(5, { state: "ready" }, "## Review of 5\n");
+    b.rules([b.syncRule(prNode(5, A))]);
+    assertNotIn("cq candidates skipped", b.runBank(["next"]).stdout);
+    assertIn("9", Object.keys(ci()));
   });
 
   test("lean runs one session at a time", async () => {

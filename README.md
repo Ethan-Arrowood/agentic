@@ -39,7 +39,7 @@ The Node.js skills are tuned to my setup: they hardcode my GitHub login, nodejs 
 | Rule | What it covers | Scope |
 |------|----------------|-------|
 | [`git.md`](rules/git.md) | Repo layout, scratch-file locations, session-start checks, worktree-first workflow, default commit trailer, Claude Code cloud session exceptions. | Every session |
-| [`posting.md`](rules/posting.md) | Never post without explicit permission, or a pre-approval I give for the current task. Human Voice by default (outline, I write, agent proofreads), with exceptions set by narrower rules. First person and a footer per platform. No generated images or likeness in posts. | Every session |
+| [`posting.md`](rules/posting.md) | Never post without explicit permission, or a pre-approval I give for the current task. Human Voice by default (outline, I write, agent proofreads), and what an agent may amend in my commits, with exceptions set by narrower rules. First person and a footer per platform. No generated images or likeness in posts. | Every session |
 | [`writing.md`](rules/writing.md) | Prose style for anything written: project style guide first, then brevity, no filler, short sentences, no em dashes, sparing semicolons, correctness. | Every session |
 | [`machine.md`](rules/machine.md) | Facts about the machine, not a project, go in `~/.config/agentic/machine.json`, where every agent and working directory can read them. Lists the keys in use. | Every session |
 | [`agent-files.md`](rules/agent-files.md) | Prefer `AGENTS.md` over agent-specific instruction files, and keep agent setup tool-agnostic. | Agent config work |

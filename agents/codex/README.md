@@ -18,8 +18,9 @@ Codex reads one global instruction file, `~/.codex/AGENTS.md`, then each `AGENTS
 1. Fast-forwards this clone.
 2. Rebuilds `~/.codex/AGENTS.md` if `~/.codex/` exists and the content changed. It refuses to replace an `AGENTS.md` it didn't generate (one without its marker comment on the first line).
 3. Removes broken symlinks in `~/.agents/skills/` that point into this repo, then symlinks any new skill, if that directory exists and the target name is free.
+4. Creates an empty [machine settings](../../rules/machine.md) file, `~/.config/agentic/machine.json`, if there is none and `~/.config` exists.
 
-`CODEX_HOME` overrides `~/.codex`, and `AGENTIC_AGENTS_SKILLS_DIR` overrides `~/.agents/skills`.
+`CODEX_HOME` overrides `~/.codex`, `AGENTIC_AGENTS_SKILLS_DIR` overrides `~/.agents/skills`, and `XDG_CONFIG_HOME` overrides `~/.config`.
 
 ## Install
 

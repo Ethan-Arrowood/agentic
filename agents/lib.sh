@@ -102,6 +102,16 @@ link_org_agents_md() {
   done
 }
 
+# Create an empty machine settings file (rules/machine.md) if there is none,
+# where the config directory already exists. Never overwrite.
+ensure_machine_settings() {
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}" file
+  file="$config/agentic/machine.json"
+  [ -d "$config" ] && [ ! -e "$file" ] || return 0
+  mkdir -p "$config/agentic" && printf '{}\n' > "$file" &&
+    note "Created $file for machine settings. Agents fill in its keys (see rules/machine.md) as you answer them."
+}
+
 # Print a rule file without its YAML frontmatter.
 strip_frontmatter() {
   awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' "$1"

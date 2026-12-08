@@ -28,7 +28,7 @@ Each directory in [`skills/`](skills/) is a self-contained skill: a `SKILL.md` w
 |-------|--------------|
 | [`nodejs-contribute`](skills/nodejs-contribute/) | Build, test, commit, and land your own changes in a local [`nodejs/node`](https://github.com/nodejs/node) clone. Builds and tests in the official `nodejs/devcontainer` nightly image (local ccache build as fallback), configure-time feature gating (QUIC/DTLS), native-addon tests, DCO commit trailers, authoritative CI status via `ncu-ci`, and the landing/label policy. Ships the shared `devc.sh`, `build-node.sh`, `ci-status.sh`, and `repro.sh` tools. |
 | [`nodejs-review-bank`](skills/nodejs-review-bank/) | Keeps a bank of prepared, verified `nodejs/node` reviews on disk so you can work through them one at a time. It finds the PRs `nodejs-github-bot` routed to your teams (not individual assignments) and a re-review lane for PRs you already reviewed, prunes landed or already-reviewed PRs, prepares each review in its own headless agent session, verifies it in a fresh one, and reads your dispositions back from GitHub. The `full` profile runs a loop of ticks with parallel devcontainer slots; `lean` prepares one PR ahead on request, for a small machine. Also runs a cleanup sweep for stalled networking PRs. Screens each PR against the Node.js AI use policy before spending an agent on it, and filters hidden and blocked-user discussion. **Read-only. Requires `nodejs-contribute`.** |
-| [`open-in-vscode`](skills/open-in-vscode/) | Opens work in progress in VS Code for review: the repo or worktree plus its changed files, or a specific line. Runs `code` itself when I'm on the agent's machine. Over Remote-SSH, gives me `code --remote ssh-remote+<host> <paths>` to run on my machine. Asks whether I'm local or remote and for the host alias, and remembers them where the agent has memory. |
+| [`open-in-vscode`](skills/open-in-vscode/) | Opens work in progress in VS Code for review: the repo or worktree plus its changed files, or a specific line. Runs `code` itself when I'm on the agent's machine. Over Remote-SSH, gives me `code --remote ssh-remote+<host> <paths>` to run on my machine. Asks whether I'm local or remote and for the host alias, and saves them in the [machine settings](rules/machine.md) file. |
 
 The Node.js skills are tuned to my setup: they hardcode my GitHub login, nodejs team memberships, and clone location (`~/dev/nodejs/node`). Adjust those before using them yourself. They work in any agent that reads `SKILL.md` skills. Claude Code permission rules for them are in [`agents/claude/README.md`](agents/claude/README.md#permissions-for-the-nodejs-skills).
 
@@ -41,6 +41,7 @@ The Node.js skills are tuned to my setup: they hardcode my GitHub login, nodejs 
 | [`git.md`](rules/git.md) | Repo layout, scratch-file locations, session-start checks, worktree-first workflow, default commit trailer, Claude Code cloud session exceptions. | Every session |
 | [`posting.md`](rules/posting.md) | Never post without explicit permission, or a pre-approval I give for the current task. Human Voice by default (outline, I write, agent proofreads), with exceptions set by narrower rules. First person and a footer per platform. No generated images or likeness in posts. | Every session |
 | [`writing.md`](rules/writing.md) | Prose style for anything written: project style guide first, then brevity, no filler, short sentences, no em dashes, sparing semicolons, correctness. | Every session |
+| [`machine.md`](rules/machine.md) | Facts about the machine, not a project, go in `~/.config/agentic/machine.json`, where every agent and working directory can read them. Lists the keys in use. | Every session |
 | [`agent-files.md`](rules/agent-files.md) | Prefer `AGENTS.md` over agent-specific instruction files, and keep agent setup tool-agnostic. | Agent config work |
 | [`markdown.md`](rules/markdown.md) | Markdown style defaults, links, and what not to add. Defers to a repo's lint config. | Markdown files |
 | [`lang/node.md`](rules/lang/node.md) | Node.js version resolution and use via fnm, and keeping global CLIs across Node versions. | JS/TS code and `package.json` projects |
@@ -57,7 +58,8 @@ How much of this an agent loads, and when, depends on the agent. Some can load a
 
 Where other instructions belong:
 
-- **Machine-specific:** the agent's own untracked file. See each agent's README in [`agents/`](#agents). Don't repeat rule content there, or it loads twice.
+- **Machine facts** (how I reach the machine, what it's for): `machine.json`, per the [machine settings](rules/machine.md) rule. Any agent reads it.
+- **Machine-specific instructions:** the agent's own untracked file. See each agent's README in [`agents/`](#agents). Don't repeat rule content there, or it loads twice.
 - **Work-specific (Harper):** a rule file in a private repo, not this public one.
 - **Procedures used only sometimes** (build/land workflows, review checklists): a skill. Only its description stays in context until it's needed.
 - **Things that must never happen:** a hook or permission rule. Rules are guidance, not enforcement.
@@ -82,7 +84,7 @@ Every always-loaded rule costs context in every session, and longer instruction 
 | [Claude Code](agents/claude/) | Symlinks in `~/.claude/rules/` | Symlinks in `~/.claude/skills/` | `~/dev/<org>/AGENTS.md` symlinks, loaded only under that org |
 | [Codex](agents/codex/) | One generated `~/.codex/AGENTS.md` | Symlinks in `~/.agents/skills/` | Included in the generated file, loaded everywhere |
 
-Every hook fast-forwards this clone (`git pull --ff-only`), only installs into directories that already exist, never overwrites anything it didn't create, stays silent on a no-op, and always exits 0. A rule pulled at session start loads in the next session, so updates reach a machine one session late. The hooks only pull; push from the machine where you edit.
+Every hook fast-forwards this clone (`git pull --ff-only`), creates an empty `machine.json` when `~/.config` has none, never overwrites anything it didn't create, stays silent on a no-op, and always exits 0. A rule pulled at session start loads in the next session, so updates reach a machine one session late. The hooks only pull; push from the machine where you edit.
 
 Claude Code mods live in [`agents/claude/mods/`](agents/claude/mods/), since they're Claude Code plugins. [`highkeep`](agents/claude/mods/highkeep/) is my look for the desktop and mobile apps: a castle in the mountains that follows the seasons, with plan usage drawn into the scene.
 

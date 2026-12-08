@@ -46,5 +46,6 @@ if [ -d "$codex_dir" ]; then
 fi
 
 link_skills "$skills_dir"
+ensure_machine_settings
 
 finish codex

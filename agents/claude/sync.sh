@@ -19,6 +19,7 @@ if [ -d "$claude_dir/rules" ]; then
 fi
 
 link_skills "$claude_dir/skills"
+ensure_machine_settings
 
 # Org rules: ~/dev/<org>/AGENTS.md symlinks, which Claude Code reads for any
 # session under that directory. Migrate the CLAUDE.md imports older versions of

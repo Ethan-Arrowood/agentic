@@ -20,9 +20,10 @@ How this repo installs into [Claude Code](https://code.claude.com/docs/en/memory
 2. Removes broken symlinks in `~/.claude/rules/` and `~/.claude/skills/` that point into this repo, left by deleted or renamed items.
 3. Symlinks any new `rules/*.md`, `rules/lang`, or `skills/*` directory, but only if `~/.claude/rules/` or `~/.claude/skills/` already exists and the target name is free.
 4. For each `rules/orgs/<org>.md` whose `~/dev/<org>/` exists, symlinks it as `~/dev/<org>/AGENTS.md` if that name is free. It first removes a `~/dev/<org>/CLAUDE.md` that is exactly the one-line import older versions of the hook wrote. Any other `CLAUDE.md` is left alone.
-5. Warns if **Project instructions** isn't `claude-md-and-agents-md` (needs `jq`).
+5. Creates an empty [machine settings](../../rules/machine.md) file, `~/.config/agentic/machine.json`, if there is none and `~/.config` exists.
+6. Warns if **Project instructions** isn't `claude-md-and-agents-md` (needs `jq`).
 
-It never overwrites. `CLAUDE_CONFIG_DIR` overrides `~/.claude`, and `AGENTIC_DEV_DIR` overrides `~/dev`.
+It never overwrites. `CLAUDE_CONFIG_DIR` overrides `~/.claude`, `AGENTIC_DEV_DIR` overrides `~/dev`, and `XDG_CONFIG_HOME` overrides `~/.config`.
 
 ## Install
 

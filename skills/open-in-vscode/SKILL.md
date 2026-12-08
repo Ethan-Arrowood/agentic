@@ -4,7 +4,7 @@ description: Open work in progress in VS Code for the user to review, on this ma
 metadata:
   author: Ethan Arrowood
   tags: vscode, remote-ssh, editor, review, workflow
-  version: 2.0.0
+  version: 2.1.0
 ---
 
 # Open in VS Code
@@ -19,10 +19,13 @@ Take the first of these that applies:
 
 1. `VSCODE_IPC_HOOK_CLI` is set: this session runs in a VS Code terminal connected to my window. Run `code -r <paths>` yourself. It opens them in that window, local or remote.
 2. I said in this conversation whether I'm local or remote, and for remote, the SSH host alias.
-3. Your persistent memory, if you have one, says so for this machine. It's a best guess: name it when you open things so I can correct it.
-4. Otherwise ask whether I'm on this machine or connected remotely, and for remote, the SSH host alias my machine uses for this one. Don't guess the alias from `hostname`; it's set on my side and usually differs.
+3. The machine settings file, `${XDG_CONFIG_HOME:-$HOME/.config}/agentic/machine.json`, has a `vscode` key: `{ "mode": "local" }`, or `{ "mode": "remote", "host": "<alias>" }`. Read it with `jq .vscode` or your file tool.
+4. Your persistent memory, if you have one, says so for this machine. Older sessions saved it there.
+5. Otherwise ask whether I'm on this machine or connected remotely, and for remote, the SSH host alias my machine uses for this one. Don't guess the alias from `hostname`; it's set on my side and usually differs.
 
-When I answer or correct you, save it to your persistent memory if you have one, noted as this machine's setting.
+Steps 3 and 4 are best guesses: name the setting when you open things so I can correct it.
+
+When I answer or correct you, or you used step 4, write the `vscode` key to the machine settings file. Keep its other keys, and create the file and its directory if they're missing. Don't save it to memory: memory is per project, so sessions in other folders wouldn't find it.
 
 ## The command
 

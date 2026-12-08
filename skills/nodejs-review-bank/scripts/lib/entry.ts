@@ -115,11 +115,30 @@ export function finish(e: Entry, disposition: string, when: string | null = null
 }
 
 // Remove an entry's dossier and fetched ref, and stop its running session:
-// it would only work on inputs that are gone.
+// it would only work on inputs that are gone. While the user has the
+// session open (session open), keep them and record in the open marker that
+// they're owed: session close drops them.
 export function dropInputs(pr: string): void {
+  const marker = openMarker(pr);
+  if (fs.existsSync(marker)) {
+    let o: Record<string, unknown> = {};
+    try {
+      o = JSON.parse(readText(marker));
+    } catch {
+      // unreadable: rewrite it with the owed time only
+    }
+    if (!o.inputs_owed) writeAtomic(marker, JSON.stringify({ ...o, inputs_owed: iso(now()) }) + "\n");
+    return;
+  }
   stopSession(pr);
   removeTree(path.join(DOSSIER, pr));
   git(["update-ref", "-d", `refs/review-bank/${pr}`], { check: false });
+}
+
+// While the user has a review's session open (session open), the bank
+// leaves it alone: two processes writing one transcript would interleave.
+export function openMarker(pr: string): string {
+  return path.join(LOCKS, `open-${pr}.json`);
 }
 
 // The pid file of a running review session's agent.

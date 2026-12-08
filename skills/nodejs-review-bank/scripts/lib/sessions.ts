@@ -10,13 +10,15 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
   ARCHIVE, BANK_SCRIPT, LOCKS, PROFILE, REFERENCE, SESSION_LIMIT, SLOT_LIMIT, BRIEFS, CACHE, CLAUDE_HOME, CLONE, DOSSIER, ENV, NC, REPO, SESSION_CMD, SESSION_MAX_TOKENS,
-  SESSION_MODEL, SESSION_TIMEOUT_MINUTES, SESSION_TOOLS, SESSIONS,
+  SESSION_MODEL, SESSION_TIMEOUT_MINUTES, SESSION_TOOLS, SESSIONS, WORK,
 } from "./config.ts";
 import { put, deferCmd } from "./commands.ts";
-import { BY_HAND, type Entry, hasValue, load, parsePr, save, sessionPidFile, stopSession } from "./entry.ts";
+import {
+  BY_HAND, type Entry, dropInputs, hasValue, load, openMarker, parsePr, save, sessionPidFile, stopSession,
+} from "./entry.ts";
 import { Flock, SlotLock, entryLock, running } from "./lock.ts";
 import { slots } from "./slots.ts";
-import { MINUTE, clip, die, iso, lines, now, print, readText, run, sleep, squash, writeText } from "./util.ts";
+import { MINUTE, clip, die, iso, lines, now, print, readText, removeTree, run, sleep, squash, writeText } from "./util.ts";
 
 const TOOL = "claude";
 const LOG = path.join(CACHE, "sessions.tsv");
@@ -78,6 +80,7 @@ function brief(name: string, vars: Record<string, string>): string {
 function briefVars(e: Entry, head: string, slot: string | null): Record<string, string> {
   return {
     pr: e.pr, url: `https://github.com/${REPO}/pull/${e.pr}`, lane: e.lane, head, dossier: path.join(DOSSIER, e.pr),
+    work: path.join(WORK, e.pr),
     clone: CLONE, nc: NC, bank: BANK_SCRIPT, reference: REFERENCE, ref: `refs/review-bank/${e.pr}`,
     slot: slot ? `${slot} (slot ${slotName(slot)}), held for you; build and run only there` : "none",
     slotsnote: SLOT_LIMIT === 0
@@ -107,12 +110,12 @@ function earlierSummary(pr: string): string | null {
 // Running a session
 // ---------------------------------------------------------------------------
 
-// Allowed tools: read anything, write only the PR's dossier (and the slot,
-// when it has one), and run git and text tools. Never gh, and nothing that
-// changes the clone without a slot.
+// Allowed tools: read anything, write only the PR's dossier and work folder
+// (and the slot, when it has one), and run git and text tools. Never gh, and
+// nothing that changes the clone without a slot.
 function allowedTools(pr: string, slot: string | null): string[] {
-  const d = path.join(DOSSIER, pr);
-  const tools = ["Read", "Grep", "Glob", "Skill", `Edit(/${d}/**)`, `Write(/${d}/**)`,
+  const d = path.join(DOSSIER, pr), w = path.join(WORK, pr);
+  const tools = ["Read", "Grep", "Glob", "Skill", `Edit(/${d}/**)`, `Write(/${d}/**)`, `Edit(/${w}/**)`, `Write(/${w}/**)`,
     "Bash(git:*)", "Bash(grep:*)", "Bash(sed:*)", "Bash(awk:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)",
     "Bash(cat:*)", "Bash(jq:*)", "Bash(sort:*)", "Bash(uniq:*)", "Bash(diff:*)", "Bash(cut:*)", "Bash(tr:*)",
     "Bash(nl:*)", "Bash(ls:*)", "Bash(echo:*)", `Bash(${BANK_SCRIPT} show:*)`];
@@ -139,7 +142,7 @@ function command(pr: string, r: Run): string[] {
   const args = [SESSION_CMD, "-p", r.resume ? "--resume" : "--session-id", r.id, "--output-format", "json",
     "--permission-mode", "dontAsk", "--allowedTools", allowedTools(pr, r.slot).join(","),
     "--disallowedTools", deniedTools(r.slot).join(","), "--name", `review #${pr} (${r.role})`,
-    "--add-dir", CLONE, "--add-dir", path.join(DOSSIER, pr)];
+    "--add-dir", CLONE, "--add-dir", path.join(DOSSIER, pr), "--add-dir", path.join(WORK, pr)];
   if (r.slot) args.push("--add-dir", r.slot);
   if (SESSION_MODEL) args.push("--model", SESSION_MODEL);
   return args;
@@ -150,6 +153,7 @@ function command(pr: string, r: Run): string[] {
 async function runSession(pr: string, r: Run): Promise<Outcome> {
   const started = now();
   const cmd = command(pr, r);
+  fs.mkdirSync(path.join(WORK, pr), { recursive: true });
   const child = spawn(cmd[0], cmd.slice(1), { cwd: r.cwd, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "", stderr = "", timedOut = false;
   child.stdout.on("data", (b: Buffer) => (stdout += b.toString()));
@@ -246,12 +250,6 @@ function slotPath(name: string | null, pr: string): string | null {
   const holder = new SlotLock(name).holder();
   if (holder?.pr !== pr) die(`slot ${name} is not held for #${pr}; acquire it first (slot acquire ${name} ${pr})`, 2);
   return slot[1];
-}
-
-// While the user has a review's session open (session open), the bank
-// leaves it alone: two processes writing one transcript would interleave.
-function openMarker(pr: string): string {
-  return path.join(LOCKS, `open-${pr}.json`);
 }
 
 function refuseWhileOpen(pr: string): void {
@@ -425,7 +423,8 @@ async function verifyCmd(pr: string, slotName: string | null): Promise<void> {
 }
 
 // Mark the session archived and stop it if it is running. --delete also
-// removes its transcripts (the preparing and the verifying session's).
+// removes its transcripts (the preparing and the verifying session's) and
+// its work folder.
 function archiveCmd(pr: string, del: boolean): void {
   const stopped = stopSession(pr);
   let e: Entry;
@@ -449,11 +448,15 @@ function archiveCmd(pr: string, del: boolean): void {
       }
     }
   }
+  const work = path.join(WORK, pr);
+  const hadWork = del && fs.existsSync(work);
+  if (hadWork) removeTree(work);
   print(`#${pr}: session ${e.session} archived${stopped ? ", stopped its running agent" : ""}` +
-    (del ? `, ${removed.length} transcript(s) deleted` : ""));
+    (del ? `, ${removed.length} transcript(s) deleted` : "") + (hadWork ? `, ${work} deleted` : ""));
 }
 
-type OpenSession = { short: string; url: string | null; at: string };
+// inputs_owed: when a hold or a done entry left the dossier for close to drop.
+type OpenSession = { short: string; url: string | null; at: string; inputs_owed?: string };
 
 // Open the review's session for the user: Claude Code runs it in the
 // background with Remote Control, so it can be used from the Claude app or
@@ -489,13 +492,24 @@ function openCmd(pr: string): void {
   print(`  here: claude attach ${short}. When done: bank.ts session close ${pr}`);
 }
 
-// Stop the session the user had open, and let the bank use it again.
+// Stop the session the user had open, and let the bank use it again. If the
+// entry was held or finished meanwhile, drop the inputs that kept for it.
 function closeCmd(pr: string): void {
   if (!fs.existsSync(openMarker(pr))) die(`#${pr}'s session is not open`, 5);
   const o = JSON.parse(readText(openMarker(pr))) as OpenSession;
   const r = run([SESSION_CMD, "stop", o.short], { env: ENV, stderr: "stdout" });
-  fs.rmSync(openMarker(pr));
+  let dropped = false;
+  {
+    using lock = entryLock(pr).enter();
+    fs.rmSync(openMarker(pr));
+    const e = load(pr);
+    if (e && ["done", "waiting"].includes(e.state)) {
+      dropped = fs.existsSync(path.join(DOSSIER, pr));
+      dropInputs(pr);
+    }
+  }
   print(`#${pr}: session ${o.short} closed` + (r.status === 0 ? "" : ` (claude stop said: ${clip(squash(r.stdout), 200)})`));
+  if (dropped) print(`  the entry is ${load(pr)!.state}: dropped its dossier and ref`);
 }
 
 // What sessions cost, from cache/sessions.tsv.

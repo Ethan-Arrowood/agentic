@@ -19,4 +19,8 @@ Rules:
   file and field, or by author and time. ci.txt wins over older CI comments. GitHub Actions results
   are in gates.json. A posted result older than timeline.json's head_pushed_at is likely for an older head.
 {{slotsnote}}
-- Write only in {{dossier}}/ (and the slot's checkout, when you hold one).
+- Write only in {{dossier}}/, {{work}}/, and the slot's checkout, when you hold one. The dossier is
+  inputs and your draft; the bank rebuilds it for each head and drops it once the review is done.
+- Keep what you make in {{work}}/, which outlives the dossier: run scripts, logs, probes, rebuilt
+  tests. Write a copy of each script you run in the slot there, with its output (from the Write tool),
+  and cite them by path in the summary. Earlier sessions' files are in {{work}}/ too, under from-<head>/.

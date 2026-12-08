@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ARCHIVE, BANK_METADATA, CACHE, CLONE, DOSSIER, ENV, LOCKS, METADATA_TIMEOUT, NAME, NC, OWNER, REPO,
+  ARCHIVE, BANK_METADATA, CACHE, CLONE, DOSSIER, ENV, LOCKS, METADATA_TIMEOUT, NAME, NC, OWNER, REPO, WORK,
 } from "./config.ts";
 import { type MergeCheck, type RebaseAsk, conflictBody, conflictLine, mergeCheck, rebaseAsk } from "./conflict.ts";
 import { BY_HAND, type Entry, entryPath, finish, load, newEntry, parsePr, save } from "./entry.ts";
@@ -18,6 +18,10 @@ import {
   CommandError, DAY, MINUTE, die, git, isDir, isSystemError, iso, lines, now, print, readText, removeTree, run,
   stderrTail, writeAtomic, writeText,
 } from "./util.ts";
+
+// The files prefetch writes. Anything else in a dossier a session made.
+const PREFETCHED = new Set(["pr.json", "diff.patch", "discussion.json", "screen.json", "merge.json", "ci.txt",
+  "gates.json", "timeline.json", "release-lines.txt", "metadata.txt", "meta.json"]);
 
 const PR_FIELDS = "number,title,body,author,baseRefName,headRefOid,reviewDecision,labels,mergeable," +
   "mergeStateStatus,files,commits,createdAt,updatedAt,isDraft,state";
@@ -178,6 +182,7 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
     }
     save(e!);
     git(["update-ref", `refs/review-bank/${pr}`, tmpRef]);
+    keepSessionFiles(pr, gone);
     removeTree(gone);
     if (asked) {
       // Already asked: wait for the author, citing the ask.
@@ -206,6 +211,25 @@ function swapIn({ pr, newDir, tmpRef, prJson, info, head, lane, rereviewFrom, ca
   print(ci.trim() ? `  ${lines(ci.trim())[0]}` : "  ci: no output");
   print(`  gates: ${gates}`);
   if (merge?.result === "unknown") print(`  merge: not checked (${merge.why})`);
+}
+
+// Move what sessions added to a replaced dossier (drafts, run scripts, logs)
+// into work/<pr>/from-<old head>/, so a rebuild loses nothing a session made.
+function keepSessionFiles(pr: string, old: string): void {
+  if (!fs.existsSync(old)) return;
+  const made = fs.readdirSync(old).filter((f) => !PREFETCHED.has(f));
+  if (!made.length) return;
+  let head = "unknown";
+  try {
+    head = String(JSON.parse(readText(path.join(old, "meta.json"))).head || head).slice(0, 12);
+  } catch {
+    // no meta.json: an unknown head
+  }
+  let to = path.join(WORK, pr, `from-${head}`);
+  for (let n = 2; fs.existsSync(to); n++) to = path.join(WORK, pr, `from-${head}-${n}`);
+  fs.mkdirSync(to, { recursive: true });
+  for (const f of made) fs.renameSync(path.join(old, f), path.join(to, f));
+  print(`${pr}: moved ${made.length} session file(s) from the old dossier to ${to}`);
 }
 
 // The PR's comments, reviews, and inline threads, without hidden or

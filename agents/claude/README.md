@@ -114,6 +114,7 @@ A skill can't grant tool approval, so the `nodejs-contribute` and `nodejs-review
 
 - Claude Code matches Bash rules against the command as typed. The script rules only match when Claude types the path as `~/.claude/skills/…`, not the expanded home directory. If a script still prompts, check how the command was written.
 - Commands prefixed with env vars (`CC="ccache cc" ./configure`) and pipelines need every part allowed, which is why the skills route that work through their scripts.
+- `nodejs-review-bank` ships from my `review-bank` repo, which links it to the same `~/.claude/skills/nodejs-review-bank` path, so its rule above still applies.
 - Deliberately not allowed, so they still prompt: `git commit`, `push`, `reset`, `rebase`, `gh pr review`, `gh pr comment`, `rm`, `mv`.
 
 To keep an independent snapshot of a skill instead of a link, copy it: `cp -R skills/nodejs-contribute ~/.claude/skills/`.

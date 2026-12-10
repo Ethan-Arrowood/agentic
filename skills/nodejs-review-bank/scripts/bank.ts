@@ -54,8 +54,9 @@ rate limit. Read-only on GitHub: nothing here posts, labels, or reviews.
   bank.ts session archive <pr> [--delete] mark the session archived and stop it; --delete removes
                                           its transcripts and work/<pr>/
   bank.ts session cost [--days N]         what sessions cost (default the last 7 days)
-  bank.ts sweep [--batch N]               the cleanup sweep: the oldest open networking PRs whose
-                                          authors went quiet, as stalled targets and collaborator-parked
+  bank.ts sweep [--all] [--batch N]       the cleanup sweep: the oldest open networking PRs (--all: any
+                                          subsystem) whose authors went quiet, as stalled targets and
+                                          collaborator-parked
   bank.ts sweep mark <pr> stalled|pinged|kept|reviewed|closed   record what you did; it returns on a push
                                           (closed: if it's reopened)
   bank.ts image prune                     remove free slots' out/ volumes for unused images

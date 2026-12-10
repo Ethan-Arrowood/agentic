@@ -1,4 +1,5 @@
-// The cleanup sweep: open networking PRs whose authors went quiet, so the
+// The cleanup sweep: open networking PRs (or, with --all, every open PR)
+// whose authors went quiet, so the
 // user can apply `stalled` or ping the author. Read-only: it lists, and the
 // user acts. The ledger (<bank>/sweep.json) keeps what the user did, so a
 // PR comes back only when its author pushes.
@@ -57,13 +58,15 @@ function writeLedger(l: Ledger): void {
 
 // Every open, non-draft PR not by the user with one of LABELS. gh pr list
 // ANDs repeated --label flags, so it lists one label at a time, spaced.
-function discover(): Map<string, Listed> {
+// With all, it lists every open PR in one paginated call instead.
+function discover(all: boolean): Map<string, Listed> {
   const login = me();
   const prs = new Map<string, Listed>();
-  for (const [i, label] of LABELS.entries()) {
+  const lists = all ? [[]] : LABELS.map((label) => ["--label", label]);
+  for (const [i, filter] of lists.entries()) {
     if (i) sleep(LIST_SLEEP);
-    const out: Listed[] = JSON.parse(gh("pr", "list", "--repo", REPO, "--state", "open", "--label", label,
-      "--limit", "1000", "--json", "number,createdAt,author,isDraft,labels"));
+    const out: Listed[] = JSON.parse(gh("pr", "list", "--repo", REPO, "--state", "open", ...filter,
+      "--limit", all ? "10000" : "1000", "--json", "number,createdAt,author,isDraft,labels"));
     for (const p of out) {
       if (!p.isDraft && p.author?.login !== login) prs.set(String(p.number), p);
     }
@@ -113,11 +116,15 @@ function day(t: number): string {
   return iso(t).slice(0, 10);
 }
 
-// bank.ts sweep [--batch N]: the oldest N open networking PRs not swept yet
-// (or revived by a push), split into clean `stalled` targets (external
-// authors) and collaborator-parked PRs (ping or leave).
+// bank.ts sweep [--all] [--batch N]: the oldest N open networking PRs (or,
+// with --all, any open PRs) not swept yet (or revived by a push), split into
+// clean `stalled` targets (external authors) and collaborator-parked PRs
+// (ping or leave). With --all, it reads details oldest first and stops once
+// the batch is full, since reading all ~2,000 open PRs would take dozens of
+// GraphQL calls.
 export function sweepCmd(args: string[]): void {
   if (args[0] === "mark") return markCmd(args.slice(1));
+  const all = args.includes("--all");
   const i = args.indexOf("--batch");
   const batchArg = i >= 0 ? args[i + 1] ?? die("--batch needs a value", 2) : "30";
   if (!/^\d+$/.test(batchArg) || Number(batchArg) < 1) die("--batch must be a positive whole number", 2);
@@ -125,7 +132,7 @@ export function sweepCmd(args: string[]): void {
 
   const login = me();
   const ledger = readLedger();
-  const listed = discover();
+  const listed = discover(all);
   const labeled = [...listed.values()].filter((p) => p.labels.some((l) => l.name === "stalled"));
   const open = [...listed.values()].filter((p) => !p.labels.some((l) => l.name === "stalled"))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.number - b.number);
@@ -135,46 +142,52 @@ export function sweepCmd(args: string[]): void {
     const s = ledger.swept[String(p.number)];
     return !(s?.disposition === "active" && now() - (parseIso(s.at) ?? 0) <= ACTIVE_RECHECK_DAYS * DAY);
   }).map((p) => String(p.number));
-  const info = details(due);
 
   const restall: string[] = [], quiet: [string, boolean][] = [];
   let active = 0, revived = 0, stillHandled = 0;
   const heads: Record<string, string> = {};
-  for (const n of due) {
-    const d = info.get(n);
-    if (!d) continue;
-    heads[n] = d.headRefOid;
-    const prior = ledger.swept[n];
-    const handled = prior !== undefined && prior.disposition !== "active";
-    // Every listed PR is open, so one the user closed was reopened.
-    const reopened = handled && prior.disposition === "closed";
-    const isRevived = handled && (prior.head !== d.headRefOid || reopened);
-    if (handled && !isRevived) {
-      stillHandled++;
-      continue;
+  let read = 0;
+  for (let c = 0; c < due.length; c += 30) {
+    if (all && quiet.length + restall.length >= batch) break;
+    const chunk = due.slice(c, c + 30);
+    const info = details(chunk);
+    read += chunk.length;
+    for (const n of chunk) {
+      const d = info.get(n);
+      if (!d) continue;
+      heads[n] = d.headRefOid;
+      const prior = ledger.swept[n];
+      const handled = prior !== undefined && prior.disposition !== "active";
+      // Every listed PR is open, so one the user closed was reopened.
+      const reopened = handled && prior.disposition === "closed";
+      const isRevived = handled && (prior.head !== d.headRefOid || reopened);
+      if (handled && !isRevived) {
+        stillHandled++;
+        continue;
+      }
+      const last = lastAuthorActivity(d);
+      const un = unstalled(d, login);
+      const badges = [
+        reopened ? "🔁 REOPENED (you closed it)" : isRevived ? `🔁 REVIVED (was ${prior!.disposition})` : "",
+        `⏳ ${((now() - last) / (365 * DAY)).toFixed(1)}y`,
+        d.mergeable === "CONFLICTING" ? "⚔️ CONFLICTING" : "",
+        ["FAILURE", "ERROR"].includes(d.commits.nodes.at(-1)?.commit.statusCheckRollup?.state ?? "") ? "⚠️ CI" : "",
+      ].filter(Boolean).join(" ");
+      const line = `  https://github.com/${REPO}/pull/${n}  created ${day(parseIso(d.createdAt) ?? 0)}, ` +
+        `author last active ${day(last)}  @${d.author?.login ?? "ghost"} (${d.authorAssociation})  ${badges}  ${clip(d.title, 60)}`;
+      // Stalled by the user, label removed, and the author still silent since.
+      if (un && last < un.labeledAt) {
+        restall.push(`${line}\n      🏷️ you labeled it stalled ${day(un.labeledAt)}; @${un.removedBy} removed the label ${day(un.removedAt)}`);
+        continue;
+      }
+      if (now() - last <= STALLED_DAYS * DAY && !isRevived) {
+        ledger.swept[n] = { disposition: "active", head: d.headRefOid, at: iso(now()) };
+        active++;
+        continue;
+      }
+      if (isRevived) revived++;
+      quiet.push([line, EXTERNAL.includes(d.authorAssociation)]);
     }
-    const last = lastAuthorActivity(d);
-    const un = unstalled(d, login);
-    const badges = [
-      reopened ? "🔁 REOPENED (you closed it)" : isRevived ? `🔁 REVIVED (was ${prior!.disposition})` : "",
-      `⏳ ${((now() - last) / (365 * DAY)).toFixed(1)}y`,
-      d.mergeable === "CONFLICTING" ? "⚔️ CONFLICTING" : "",
-      ["FAILURE", "ERROR"].includes(d.commits.nodes.at(-1)?.commit.statusCheckRollup?.state ?? "") ? "⚠️ CI" : "",
-    ].filter(Boolean).join(" ");
-    const line = `  https://github.com/${REPO}/pull/${n}  created ${day(parseIso(d.createdAt) ?? 0)}, ` +
-      `author last active ${day(last)}  @${d.author?.login ?? "ghost"} (${d.authorAssociation})  ${badges}  ${clip(d.title, 60)}`;
-    // Stalled by the user, label removed, and the author still silent since.
-    if (un && last < un.labeledAt) {
-      restall.push(`${line}\n      🏷️ you labeled it stalled ${day(un.labeledAt)}; @${un.removedBy} removed the label ${day(un.removedAt)}`);
-      continue;
-    }
-    if (now() - last <= STALLED_DAYS * DAY && !isRevived) {
-      ledger.swept[n] = { disposition: "active", head: d.headRefOid, at: iso(now()) };
-      active++;
-      continue;
-    }
-    if (isRevived) revived++;
-    quiet.push([line, EXTERNAL.includes(d.authorAssociation)]);
   }
   writeLedger(ledger);
   writeCacheJson("sweep-heads.json", { ...readCacheJson<Record<string, string>>("sweep-heads.json"), ...heads });
@@ -182,10 +195,12 @@ export function sweepCmd(args: string[]): void {
   const shown = quiet.slice(0, batch);
   const targets = shown.filter(([, ext]) => ext).map(([l]) => l), parked = shown.filter(([, ext]) => !ext).map(([l]) => l);
   const swept = Object.values(ledger.swept).filter((s) => s.disposition !== "active").length;
-  print(`sweep: ${listed.size} open PRs labeled ${LABELS.join(" ")}; ${labeled.length} already labeled stalled ` +
+  print(`sweep: ${listed.size} open PRs ${all ? "(all)" : `labeled ${LABELS.join(" ")}`}; ${labeled.length} already labeled stalled ` +
     `(🏷️ the automation owns them); ${swept} handled by you before`);
+  const unread = due.length - read;
   print(`batch: the oldest ${shown.length} of ${quiet.length} quiet PRs not swept yet; ` +
-    `${quiet.length - shown.length} more after this (mark these, then sweep again)`);
+    (unread ? `${quiet.length - shown.length} more found, ${unread} PRs not read yet` : `${quiet.length - shown.length} more after this`) +
+    " (mark these, then sweep again)");
   print(`\n🏷️ stalled by you before, label since removed, author still silent (${restall.length}): re-label or close`);
   print(restall.join("\n") || "  none");
   print(`\n🧹 stalled targets: external authors, no author activity for 6 months (${targets.length}), oldest first`);

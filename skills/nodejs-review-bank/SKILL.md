@@ -1,6 +1,6 @@
 ---
 name: nodejs-review-bank
-description: Keeps a bank of prepared, verified nodejs/node reviews on disk, so the user can work through them one at a time. It finds the PRs nodejs-github-bot routed to the user's teams and a re-review lane of PRs they already reviewed, prunes landed or already-reviewed PRs, prepares each review in its own headless agent session, and reads the user's dispositions back from GitHub. The full profile runs a loop of ticks with parallel build slots; the lean profile prepares one PR ahead on request. Also runs a cleanup sweep for stalled networking PRs. Never posts to GitHub. Use when the user wants a review bank or node reviews prepared in the background, says "node review queue" or asks what node PRs to review, says they're ready to work through prepared node reviews, or wants to clean up stalled or abandoned networking PRs.
+description: Keeps a bank of prepared, verified nodejs/node reviews on disk, so the user can work through them one at a time. It finds the PRs nodejs-github-bot routed to the user's teams and a re-review lane of PRs they already reviewed, prunes landed or already-reviewed PRs, prepares each review in its own headless agent session, and reads the user's dispositions back from GitHub. The full profile runs a loop of ticks with parallel build slots; the lean profile prepares one PR ahead on request. Also runs a cleanup sweep for stalled PRs, in networking or across the repo. Never posts to GitHub. Use when the user wants a review bank or node reviews prepared in the background, says "node review queue" or asks what node PRs to review, says they're ready to work through prepared node reviews, or wants to clean up stalled or abandoned PRs, in networking or any subsystem.
 metadata:
   author: Ethan Arrowood
   tags: nodejs, github, code-review, pull-requests, workflow, background
@@ -385,17 +385,18 @@ On request, give the session roll-up from `bank.ts list --all`, grouped by dispo
 
 ## Cleanup sweep
 
-A wider net for backlog cleanup: open networking PRs whose authors went quiet, so the user can apply `stalled` or ping the author. Separate from reviewing, and read-only like everything else: the user applies every label and posts every comment.
+A wider net for backlog cleanup: open networking PRs (or, with `--all`, any open PR) whose authors went quiet, so the user can apply `stalled` or ping the author. Separate from reviewing, and read-only like everything else: the user applies every label and posts every comment.
 
 ```bash
 scripts/bank.ts sweep [--batch N]                 # the oldest N (30) not swept yet
+scripts/bank.ts sweep --all [--batch N]           # the same across every subsystem
 scripts/bank.ts sweep mark <pr> stalled|pinged|kept|reviewed|closed
 ```
 
 `sweep`:
 
-1. Lists open, non-draft PRs not by the user with a networking label (`net http https http2 quic dgram tls dns stream`, `SWEEP_LABELS`), one label at a time, `SWEEP_SLEEP` (10) seconds apart. PRs already labeled `stalled` are counted and skipped: the automation owns them.
-2. Reads every open PR that isn't in the ledger (or was found active over 30 days ago), measures each author's last activity: their last commit or their last comment. Never `updatedAt`: bot and label sweeps and collaborators' comments keep it recent on PRs whose author left years ago. Activity within 6 months makes a PR active, and it's checked again after 30 days.
+1. Lists open, non-draft PRs not by the user with a networking label (`net http https http2 quic dgram tls dns stream`, `SWEEP_LABELS`), one label at a time, `SWEEP_SLEEP` (10) seconds apart. With `--all`, it lists every open PR in one call instead. PRs already labeled `stalled` are counted and skipped: the automation owns them.
+2. Reads every open PR that isn't in the ledger (or was found active over 30 days ago), measures each author's last activity: their last commit or their last comment. Never `updatedAt`: bot and label sweeps and collaborators' comments keep it recent on PRs whose author left years ago. Activity within 6 months makes a PR active, and it's checked again after 30 days. With `--all`, it reads 30 PRs at a time, oldest first, and stops once it has a full batch of quiet ones: reading all of node's open PRs takes dozens of GraphQL calls. The `batch:` line says how many PRs it hasn't read yet, and each later sweep reads further.
 3. Splits the rest by the author's association, and prints two lists, oldest first. Never merge them:
    - 🧹 **Stalled targets:** `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`, or `NONE`. An external author, almost certainly gone. Age alone satisfies the "check whether they intend to continue" courtesy.
    - 🤝 **Collaborator-parked:** `MEMBER`, `COLLABORATOR`, or `OWNER`. A core contributor who may have parked the work on purpose (a `semver-major` waiting for a release window, or a `review wanted` PR). Don't treat it as abandoned. Suggest a light "still pursuing this?" ping instead.

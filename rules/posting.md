@@ -80,30 +80,26 @@ When you write text for me, under an exception or as a proofreading fix:
 
 ## Footer
 
-Add a footer to anything you were involved in (outlining, proofreading, drafting, or sending). `<model>` is the human-readable name of the model actually running, for example "Claude Opus N.N" or "GPT-N Codex".
+Don't add an AI disclosure by default. Add a footer only when:
 
-The text depends on who wrote the message. Two links appear in it:
+- the project has an AI policy that asks for disclosure, and only where it asks (Node.js, for example, asks in PR descriptions only), or
+- I ask for one.
 
-- My setup: `https://github.com/Ethan-Arrowood/agentic` (the tools, rules, and workflow behind the message).
-- Human Voice: `https://ai-policy.dev/policies/human-voice/1.0.0`.
+Look for the policy in an `AI_POLICY.md` file, `CONTRIBUTING.md`, `AGENTS.md`, or the contributing docs. If it gives its own disclosure wording, use that instead of the text below.
 
 Footer text:
 
-- Human Voice (default): `AI-assisted (<model>, my setup). The words are my own, per the Human Voice policy.`
-- Under an [exception](#exceptions): `Drafted with <model> (my setup) and reviewed by me.` Don't mention Human Voice, since it didn't apply.
+- Human Voice (default): `Assisted by AI. Words are my own per the Human Voice policy.`, with "Human Voice" linking to `https://ai-policy.dev/policies/human-voice/1.0.0`.
+- Under an [exception](#exceptions): `Drafted with AI and reviewed by me.` Don't mention Human Voice, since it didn't apply.
 
-Put it at the end on its own line, in the platform's markup, with "my setup" and "Human Voice" as links:
+Put it at the end on its own line, in the platform's markup:
 
-- Renders HTML (GitHub): `<sub>…</sub>`, for example `<sub>AI-assisted (<model>, [my setup](https://github.com/Ethan-Arrowood/agentic)). The words are my own, per the [Human Voice](https://ai-policy.dev/policies/human-voice/1.0.0) policy.</sub>`
+- Renders HTML (GitHub): `<sub>Assisted by AI. Words are my own per the [Human Voice](https://ai-policy.dev/policies/human-voice/1.0.0) policy.</sub>`
 - Markdown without HTML: italics, `_…_`.
-- Slack: italics, `_…_`, with Slack's link syntax, such as `<https://github.com/Ethan-Arrowood/agentic|my setup>`.
-- Plain text (email and similar): a `---` line, then the footer with each bare URL in parentheses after its link text.
+- Slack: italics, `_…_`, with Slack's link syntax: `<https://ai-policy.dev/policies/human-voice/1.0.0|Human Voice>`.
+- Plain text (email and similar): a `---` line, then the footer with the bare URL in parentheses after "Human Voice".
 
-Other cases:
-
-- PR descriptions use this footer instead of the tool's own attribution line (such as "Generated with Claude Code").
-- Commit messages use trailers instead of a footer (see the Git rules).
-- No footer in release or publish text, such as GitHub Release notes or changelogs.
+Never add a tool's own attribution line (such as "Generated with Claude Code") to anything posted under my identity, footer or not. Commit messages use trailers instead (see the Git rules).
 
 ## PR header image
 

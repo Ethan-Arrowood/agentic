@@ -14,10 +14,10 @@ Agentic skills, rules, and hooks for my ([@Ethan-Arrowood](https://github.com/Et
 
 ### Human Voice footer
 
-The footer I put at the end of GitHub PRs, issues, and comments written in my own words. Update the model name to the one that helped. Other platforms and the exception footer are in the [Posting rules](rules/posting.md#footer).
+The footer I add when a project's AI policy asks for disclosure, such as Node.js PR descriptions. I don't add it anywhere else. Other platforms and the exception footer are in the [Posting rules](rules/posting.md#footer).
 
 ```md
-<sub>AI-assisted (Claude Opus 5.5, [my setup](https://github.com/Ethan-Arrowood/agentic)). The words are my own, per the [Human Voice](https://ai-policy.dev/policies/human-voice/1.0.0) policy.</sub>
+<sub>Assisted by AI. Words are my own per the [Human Voice](https://ai-policy.dev/policies/human-voice/1.0.0) policy.</sub>
 ```
 
 ## Skills
@@ -39,7 +39,7 @@ The Node.js skills are tuned to my setup: they hardcode my GitHub login, nodejs 
 | Rule | What it covers | Scope |
 |------|----------------|-------|
 | [`git.md`](rules/git.md) | Repo layout, scratch-file locations, session-start checks, worktree-first workflow, default commit trailer, Claude Code cloud session exceptions. | Every session |
-| [`posting.md`](rules/posting.md) | Never post without explicit permission, or a pre-approval I give for the current task. Human Voice by default (outline, I write, agent proofreads), and what an agent may amend in my commits, with exceptions set by narrower rules. First person and a footer per platform. No generated images or likeness in posts. | Every session |
+| [`posting.md`](rules/posting.md) | Never post without explicit permission, or a pre-approval I give for the current task. Human Voice by default (outline, I write, agent proofreads), and what an agent may amend in my commits, with exceptions set by narrower rules. First person, and an AI disclosure footer only where a project's AI policy asks for one. No generated images or likeness in posts. | Every session |
 | [`writing.md`](rules/writing.md) | Prose style for anything written: project style guide first, then brevity, no filler, short sentences, no em dashes, sparing semicolons, correctness. | Every session |
 | [`machine.md`](rules/machine.md) | Facts about the machine, not a project, go in `~/.config/agentic/machine.json`, where every agent and working directory can read them. Lists the keys in use. | Every session |
 | [`agent-files.md`](rules/agent-files.md) | Prefer `AGENTS.md` over agent-specific instruction files, and keep agent setup tool-agnostic. | Agent config work |

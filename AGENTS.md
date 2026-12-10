@@ -4,7 +4,7 @@ My personal repo of agent rules, skills, and per-agent install tooling. See `REA
 
 ## Posting exception
 
-This is an exception to the Human Voice default in the Posting rules. It's my personal repo and I don't expect other contributors, so you may write commit messages and PR descriptions here yourself. Use the exception footer. [Permission](rules/posting.md#permission) still applies: never commit, push, or open a PR without my go-ahead.
+This is an exception to the Human Voice default in the Posting rules. It's my personal repo and I don't expect other contributors, so you may write commit messages and PR descriptions here yourself. [Permission](rules/posting.md#permission) still applies: never commit, push, or open a PR without my go-ahead.
 
 ## Working here
 

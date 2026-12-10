@@ -2772,6 +2772,23 @@ describe("sweep", { concurrency: 1 }, () => {
     assertIn("the oldest 1 of 2 quiet PRs not swept yet; 1 more after this", out);
   });
 
+  test("sweep --all lists every open pr and reads only until the batch is full", () => {
+    const list = Array.from({ length: 40 }, (_, k) => listed(k + 1, { created: ago({ days: 900 - k }), labels: [] }));
+    b.rules([
+      { match: ["pr", "list", "--label"], stdout: [] },
+      { match: ["pr", "list"], stdout: list },
+      { match: ["graphql", "authorAssociation", "statusCheckRollup"],
+        stdout: { data: { repository: Object.fromEntries(list.map((p) => [`p${p.number}`, detail(p.number)])) } } },
+    ]);
+    const out = b.runBank(["sweep", "--all", "--batch", "2"]).stdout;
+    assertIn("sweep: 40 open PRs (all)", out);
+    assertIn("pull/1 ", out);
+    assertIn("pull/2 ", out);
+    assertNotIn("pull/3 ", out);
+    // One chunk of 30 read; the other 10 wait for a later sweep.
+    assertIn("the oldest 2 of 30 quiet PRs not swept yet; 28 more found, 10 PRs not read yet", out);
+  });
+
   test("a pr the user stalled whose label was removed comes first, with when and by whom", () => {
     const stall = (by: string, when: string) => ({ __typename: "LabeledEvent", createdAt: when, actor: { login: by }, label: { name: "stalled" } });
     const unstall = (when: string) => ({ __typename: "UnlabeledEvent", createdAt: when, actor: { login: "github-actions" }, label: { name: "stalled" } });

@@ -84,21 +84,15 @@ link_skills() {
   done
 }
 
-# Symlink each rules/orgs/<org>.md as ~/dev/<org>/AGENTS.md, where the org
-# directory exists and the name is free. Never overwrite.
-link_org_agents_md() {
-  local f dir dest
-  for f in "$repo"/rules/orgs/*.md; do
-    [ -e "$f" ] || continue
-    dir="$dev_dir/$(basename "$f" .md)"
-    [ -d "$dir" ] || continue
-    dest="$dir/AGENTS.md"
-    if [ -L "$dest" ] && [ ! -e "$dest" ]; then
-      case "$(readlink "$dest")" in "$repo"/*) rm "$dest" ;; esac
-    fi
-    if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
-      ln -s "$f" "$dest" && note "Linked $dest"
-    fi
+# Remove ~/dev/<org>/AGENTS.md symlinks that point at this repo's org rules,
+# left by older hooks. Anything else is left alone.
+unlink_org_agents_md() {
+  local dest
+  for dest in "$dev_dir"/*/AGENTS.md; do
+    [ -L "$dest" ] || continue
+    case "$(readlink "$dest")" in
+      "$repo"/rules/orgs/*) rm "$dest" && note "Removed $dest (org rules now load from the rules directory)." ;;
+    esac
   done
 }
 

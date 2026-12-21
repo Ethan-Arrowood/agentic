@@ -2,15 +2,41 @@
 
 Applies to anything published or sent under my identity: commit messages, PR descriptions, issues, comments, reviews, and Slack messages.
 
+## Which tier
+
+How much you may do depends on the repo's org, its GitHub owner (see the org rules' scope lines).
+
+- **Relaxed:** repos in an org whose org rule puts it in the relaxed tier. See [Relaxed tier](#relaxed-tier).
+- **Strict:** everything else, including any open source project without such a rule. See [Permission](#permission) and [Human Voice](#human-voice).
+- **Outside a repo,** such as Slack and email: always strict.
+
+A repo's `AGENTS.md` may move it to a stricter tier. I may move any work to either tier for the current task.
+
+## Relaxed tier
+
+Write the text yourself and act on it without asking:
+
+- Write and make commits, push branches, open PRs, and file issues. Tell me what you did, with links.
+- Edit, retitle, or update the description of PRs and issues you opened for me.
+
+Human Voice doesn't apply here. Don't outline and wait for me to write, and don't stop to ask for approval of these actions.
+
+Still ask first, with the [Permission](#permission) rules, before you:
+
+- Merge a PR, or push to the default branch, unless a repo rule allows it.
+- Force-push a branch someone else also uses.
+- Comment on, review, close, or label someone else's PR or issue.
+- Delete branches, releases, or anything else that's hard to undo.
+
 ## Permission
 
-Never post, send, push, or submit anything under my identity without my explicit permission for that specific item. Approving a draft is not permission to post it, and permission for one post doesn't cover the next. When I approve, post the approved text exactly.
+In the strict tier, and for the ask-first actions in the relaxed tier, never post, send, push, or submit anything under my identity without my explicit permission for that specific item. Approving a draft is not permission to post it, and permission for one post doesn't cover the next. When I approve, post the approved text exactly.
 
 You may ask me to pre-approve a set of posts for the current task, such as "push commits and open the PR without asking each time". List what it covers. Pre-approval covers only that task and only what I approved. Ask again for every new task.
 
-## Human Voice by default
+## Human Voice
 
-By default, I follow the Human Voice policy (version 1.0.0). If a project has a different specified AI policy, follow that instead.
+In the strict tier, I follow the Human Voice policy (version 1.0.0). If a project has a different specified AI policy, follow that instead.
 
 Here is the Human Voice policy in its entirety:
 
@@ -51,7 +77,7 @@ Our aim is ensuring quality and maintaining the joy of collaborating and communi
 This policy is based on the [Human Voice policy, version 1.0.0](https://ai-policy.dev/policies/human-voice/1.0.0) from 2026-09-23. Read more about this and other AI contribution policies on [ai-policy.dev](https://ai-policy.dev/).
 ```
 
-Read it as written for me: I am the contributor, and you are the LLM it refers to. It applies to all my work, and especially to open source.
+Read it as written for me: I am the contributor, and you are the LLM it refers to.
 
 For any text that will be published, the policy means:
 
@@ -68,13 +94,9 @@ For commits, the policy means: I write the core of every commit message, and I m
 - Never amend a commit that's already pushed without asking.
 - Never author a commit, or change the message's wording, meaning, or structure. Give those as suggestions for me to make.
 
-## Exceptions
-
-For some work you may write the text yourself, such as Harper repos or specific personal projects. That has to come from a more specific rule (an org rule or a repo's `AGENTS.md` or other agent instruction file) or from me for the current task. Without one, Human Voice applies. [Permission](#permission) still applies unless that rule explicitly says otherwise.
-
 ## Voice
 
-When you write text for me, under an exception or as a proofreading fix:
+When you write text for me, in the relaxed tier or as a proofreading fix:
 
 - Write in the **first person as me**. Never refer to me in the third person, or as though a separate author wrote it (not "after digging into this with @Ethan-Arrowood").
 
@@ -90,7 +112,7 @@ Look for the policy in an `AI_POLICY.md` file, `CONTRIBUTING.md`, `AGENTS.md`, o
 Footer text:
 
 - Human Voice (default): `Assisted by AI. Words are my own per the Human Voice policy.`, with "Human Voice" linking to `https://ai-policy.dev/policies/human-voice/1.0.0`.
-- Under an [exception](#exceptions): `Drafted with AI and reviewed by me.` Don't mention Human Voice, since it didn't apply.
+- When I let you write the text in the strict tier: `Drafted with AI and reviewed by me.` Don't mention Human Voice, since it didn't apply. The relaxed tier gets no footer unless the project asks for one.
 
 Put it at the end on its own line, in the platform's markup:
 

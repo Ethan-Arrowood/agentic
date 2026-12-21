@@ -6,9 +6,8 @@ How this repo installs into [Claude Code](https://code.claude.com/docs/en/memory
 
 - **`rules/*.md`:** symlinked into `~/.claude/rules/`. Loaded in every session, like a global `~/.claude/CLAUDE.md`.
 - **`rules/lang/`:** the directory is symlinked into `~/.claude/rules/lang`. Each file's `paths:` frontmatter makes it load only once Claude reads or edits a matching file. For user-level rules the patterns match against the session's working directory.
-- **`rules/orgs/<org>.md`:** not linked into `~/.claude/rules/`, because `paths:` can't match by org. Instead it's symlinked as `~/dev/<org>/AGENTS.md`. Claude Code loads every `AGENTS.md` in the directories above the session, so the org rule loads alongside each repo's own `AGENTS.md`.
-  - **Required setting:** by default, any `CLAUDE.md` or `CLAUDE.local.md` in or above the working directory makes Claude Code skip every `AGENTS.md`, org rules included. Several repos have their own `CLAUDE.md`, so set **Project instructions** to `claude-md-and-agents-md`: run `/config`, or set `pluginConfigs` → `cc-plugin-agents-md@builtin` → `options.instructionFiles` in `~/.claude/settings.json`. The hook warns each session while it's unset.
-  - Paths differ inside a devcontainer, so the org file isn't above the repo there. The container setup has to bring it in.
+- **`rules/orgs/`:** the directory is symlinked into `~/.claude/rules/orgs`, with no `paths:` frontmatter, so every org rule loads in every session, the same as in Codex. Each states its scope (the repo's GitHub owner) in its first line. That way org preferences apply in project repos, worktrees, and cloud sessions, wherever the session starts.
+- **Repos' own `AGENTS.md`:** by default, any `CLAUDE.md` or `CLAUDE.local.md` in or above the working directory makes Claude Code skip `AGENTS.md`. Set **Project instructions** to `claude-md-and-agents-md`: run `/config`, or set `pluginConfigs` → `cc-plugin-agents-md@builtin` → `options.instructionFiles` in `~/.claude/settings.json`. The hook warns each session while it's unset.
 - **`skills/*`:** each skill directory is symlinked into `~/.claude/skills/`.
 - **Machine-specific instructions:** `~/.claude/CLAUDE.md` (untracked). Don't repeat rule content there, or it loads twice.
 
@@ -18,8 +17,8 @@ How this repo installs into [Claude Code](https://code.claude.com/docs/en/memory
 
 1. Fast-forwards this clone.
 2. Removes broken symlinks in `~/.claude/rules/` and `~/.claude/skills/` that point into this repo, left by deleted or renamed items.
-3. Symlinks any new `rules/*.md`, `rules/lang`, or `skills/*` directory, but only if `~/.claude/rules/` or `~/.claude/skills/` already exists and the target name is free.
-4. For each `rules/orgs/<org>.md` whose `~/dev/<org>/` exists, symlinks it as `~/dev/<org>/AGENTS.md` if that name is free. It first removes a `~/dev/<org>/CLAUDE.md` that is exactly the one-line import older versions of the hook wrote. Any other `CLAUDE.md` is left alone.
+3. Symlinks any new `rules/*.md`, `rules/lang`, `rules/orgs`, or `skills/*` directory, but only if `~/.claude/rules/` or `~/.claude/skills/` already exists and the target name is free.
+4. Removes `~/dev/<org>/AGENTS.md` symlinks into this repo's `rules/orgs/`, left by older versions of the hook. Any other `AGENTS.md` is left alone.
 5. Creates an empty [machine settings](../../rules/machine.md) file, `~/.config/agentic/machine.json`, if there is none and `~/.config` exists.
 6. Warns if **Project instructions** isn't `claude-md-and-agents-md` (needs `jq`).
 
@@ -37,7 +36,7 @@ mkdir -p ~/.claude/skills ~/.claude/rules
 agents/claude/sync.sh
 ```
 
-The first run links everything, including the org `AGENTS.md` files. Then register the hook in `~/.claude/settings.json` so it runs every session (use the clone's absolute path):
+The first run links everything. Then register the hook in `~/.claude/settings.json` so it runs every session (use the clone's absolute path):
 
 ```json
 {
@@ -85,7 +84,7 @@ if [ -x "$d/agents/claude/sync.sh" ]; then
 fi
 ```
 
-Each container clones the latest `main`, so rule changes reach the next cloud session without a pull. A failed clone prints a note and the session starts without the rules. Repos are cloned to `/home/user/<repo>`, not `~/dev/<org>/<repo>`, so org rules don't load. *Cloud sessions* in [`git.md`](../../rules/git.md#cloud-sessions) covers how the rules change there.
+Each container clones the latest `main`, so rule changes reach the next cloud session without a pull. A failed clone prints a note and the session starts without the rules. Repos are cloned to `/home/user/<repo>`, not `~/dev/<org>/<repo>`. Org rules still load, since they match on the repo's GitHub owner. *Cloud sessions* in [`git.md`](../../rules/git.md#cloud-sessions) covers how the rules change there.
 
 ## Mods
 

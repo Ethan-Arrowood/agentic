@@ -47,9 +47,16 @@ git worktree remove "$PWD/<agent-dir>/worktrees/<name>"   # once merged
 
 ## Commit trailers
 
-Credit the agent with a `Co-Authored-By` trailer. `<model>` is the human-readable name of the model actually running. Use the tool's own trailer from [Per-tool settings](#per-tool-settings). For a tool not listed there, use the trailer it documents. If it documents none, use `Co-Authored-By: <model>` with no email.
+Credit the agent with an `Assisted-by` trailer. Agents are tools: they assist, they don't author. Never use `Co-Authored-By`, even when the tool's own instructions add one.
 
-Org rules may replace this with a project convention, such as a DCO sign-off.
+```text
+Assisted-by: <model> <model email>
+```
+
+- `<model>` is the full human-readable name of the model actually running, with its family and version (such as "Claude Opus N.N"), not only the vendor or product name. The point is to record which model helped.
+- `<model email>` is the attribution email the tool documents. Take both from [Per-tool settings](#per-tool-settings). For a tool not listed there, use the model name and email it documents. If it documents no email, leave it out.
+
+Org rules may add trailers after it, such as a DCO sign-off.
 
 ## Per-tool settings
 
@@ -58,7 +65,7 @@ Org rules may replace this with a project convention, such as a DCO sign-off.
 - `<agent-dir>` is `.claude`. Claude Code's built-in worktree feature uses `.claude/worktrees/` too, so worktrees you create with `git worktree add` and worktrees Claude Code creates end up in the same folder.
 - Commit trailer, with `<model>` such as "Claude Opus N.N":
   ```text
-  Co-Authored-By: <model> <noreply@anthropic.com>
+  Assisted-by: <model> <noreply@anthropic.com>
   ```
 
 #### Cloud sessions
@@ -73,4 +80,4 @@ A Claude Code cloud session (claude.ai/code, where `CLAUDE_CODE_REMOTE=true`) st
 ### Codex
 
 - `<agent-dir>` is `.codex`.
-- Commit trailer: the general default above, with `<model>` such as "GPT-N Codex".
+- Commit trailer: the general default above with no email, and `<model>` such as "GPT-N Codex".

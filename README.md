@@ -38,14 +38,14 @@ The Node.js skills are tuned to my setup: they hardcode my GitHub login, nodejs 
 
 | Rule | What it covers | Scope |
 |------|----------------|-------|
-| [`git.md`](rules/git.md) | Repo layout, scratch-file locations, session-start checks, worktree-first workflow, default commit trailer, Claude Code cloud session exceptions. | Every session |
+| [`git.md`](rules/git.md) | Repo layout, scratch-file locations, session-start checks, worktree-first workflow, default `Assisted-by` commit trailer, Claude Code cloud session exceptions. | Every session |
 | [`posting.md`](rules/posting.md) | Never post without explicit permission, or a pre-approval I give for the current task. Human Voice by default (outline, I write, agent proofreads), and what an agent may amend in my commits, with exceptions set by narrower rules. First person, and an AI disclosure footer only where a project's AI policy asks for one. No generated images or likeness in posts. | Every session |
 | [`writing.md`](rules/writing.md) | Prose style for anything written: project style guide first, then brevity, no filler, short sentences, no em dashes, sparing semicolons, correctness. | Every session |
 | [`machine.md`](rules/machine.md) | Facts about the machine, not a project, go in `~/.config/agentic/machine.json`, where every agent and working directory can read them. Lists the keys in use. | Every session |
 | [`agent-files.md`](rules/agent-files.md) | Prefer `AGENTS.md` over agent-specific instruction files, and keep agent setup tool-agnostic. | Agent config work |
 | [`markdown.md`](rules/markdown.md) | Markdown style defaults, links, and what not to add. Defers to a repo's lint config. | Markdown files |
 | [`lang/node.md`](rules/lang/node.md) | Node.js version resolution and use via fnm, and keeping global CLIs across Node versions. | JS/TS code and `package.json` projects |
-| [`orgs/nodejs.md`](rules/orgs/nodejs.md) | `nodejs` org: DCO trailers (built from the per-tool trailer in `git.md`), build, test, and run in the `nodejs/devcontainer` image (not on the host or with fnm), defer to each repo's docs. | Repos under `~/dev/nodejs/` |
+| [`orgs/nodejs.md`](rules/orgs/nodejs.md) | `nodejs` org: `Assisted-by` + DCO trailers (built from the per-tool trailer in `git.md`), build, test, and run in the `nodejs/devcontainer` image (not on the host or with fnm), defer to each repo's docs. | Repos under `~/dev/nodejs/` |
 
 ### Layout
 

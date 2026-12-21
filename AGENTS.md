@@ -2,10 +2,6 @@
 
 My personal repo of agent rules, skills, and per-agent install tooling. See `README.md` for the layout.
 
-## Posting exception
-
-This is an exception to the Human Voice default in the Posting rules. It's my personal repo and I don't expect other contributors, so you may write commit messages and PR descriptions here yourself. [Permission](rules/posting.md#permission) still applies: never commit, push, or open a PR without my go-ahead.
-
 ## Working here
 
 - Rules in `rules/` are agent-agnostic. Tool-specific install logic belongs in `agents/<agent>/`, following the agent files rule.

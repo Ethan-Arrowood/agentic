@@ -14,7 +14,7 @@ Agentic skills, rules, and hooks for my ([@Ethan-Arrowood](https://github.com/Et
 
 ### Human Voice footer
 
-The footer I add when a project's AI policy asks for disclosure, such as Node.js PR descriptions. I don't add it anywhere else. Other platforms and the exception footer are in the [Posting rules](rules/posting.md#footer).
+The footer I add when a project's AI policy asks for disclosure, such as Node.js PR descriptions. I don't add it anywhere else. Other platforms and the strict-tier draft footer are in the [Posting rules](rules/posting.md#footer).
 
 ```md
 <sub>Assisted by AI. Words are my own per the [Human Voice](https://ai-policy.dev/policies/human-voice/1.0.0) policy.</sub>
@@ -39,22 +39,24 @@ The Node.js skills are tuned to my setup: they hardcode my GitHub login, nodejs 
 | Rule | What it covers | Scope |
 |------|----------------|-------|
 | [`git.md`](rules/git.md) | Repo layout, scratch-file locations, session-start checks, worktree-first workflow, default `Assisted-by` commit trailer, Claude Code cloud session exceptions. | Every session |
-| [`posting.md`](rules/posting.md) | Never post without explicit permission, or a pre-approval I give for the current task. Human Voice by default (outline, I write, agent proofreads), and what an agent may amend in my commits, with exceptions set by narrower rules. First person, and an AI disclosure footer only where a project's AI policy asks for one. No generated images or likeness in posts. | Every session |
+| [`posting.md`](rules/posting.md) | Two tiers. Relaxed (orgs whose org rule opts in): agents write and post commits, PRs, and issues without asking. Strict (everything else, Slack, email): explicit permission per post, Human Voice (outline, I write, agent proofreads), and what an agent may amend in my commits. First person, and an AI disclosure footer only where a project's AI policy asks for one. No generated images or likeness in posts. | Every session |
 | [`writing.md`](rules/writing.md) | Prose style for anything written: project style guide first, then brevity, no filler, short sentences, no em dashes, sparing semicolons, correctness. | Every session |
 | [`machine.md`](rules/machine.md) | Facts about the machine, not a project, go in `~/.config/agentic/machine.json`, where every agent and working directory can read them. Lists the keys in use. | Every session |
 | [`agent-files.md`](rules/agent-files.md) | Prefer `AGENTS.md` over agent-specific instruction files, and keep agent setup tool-agnostic. | Agent config work |
 | [`markdown.md`](rules/markdown.md) | Markdown style defaults, links, and what not to add. Defers to a repo's lint config. | Markdown files |
 | [`lang/node.md`](rules/lang/node.md) | Node.js version resolution and use via fnm, and keeping global CLIs across Node versions. | JS/TS code and `package.json` projects |
-| [`orgs/nodejs.md`](rules/orgs/nodejs.md) | `nodejs` org: `Assisted-by` + DCO trailers (built from the per-tool trailer in `git.md`), build, test, and run in the `nodejs/devcontainer` image (not on the host or with fnm), defer to each repo's docs. | Repos under `~/dev/nodejs/` |
+| [`orgs/harperfast.md`](rules/orgs/harperfast.md) | `HarperFast` org: relaxed posting tier. | Repos owned by `HarperFast` |
+| [`orgs/ethan-arrowood.md`](rules/orgs/ethan-arrowood.md) | My personal repos: relaxed posting tier. | Repos owned by `Ethan-Arrowood` |
+| [`orgs/nodejs.md`](rules/orgs/nodejs.md) | `nodejs` org: `Assisted-by` + DCO trailers (built from the per-tool trailer in `git.md`), build, test, and run in the `nodejs/devcontainer` image (not on the host or with fnm), defer to each repo's docs. | Repos owned by `nodejs` |
 
 ### Layout
 
 - **`rules/*.md`:** global rules.
 - **`rules/lang/<language>.md`:** one per language.
-- **`rules/orgs/<org>.md`:** one per GitHub org. Repos clone to `~/dev/<org>/<repo>` on every machine, so an agent can tell which org a session is in from its path.
-- **Harper org rules** live in a private repo, using the same layout.
+- **`rules/orgs/<org>.md`:** one per GitHub org or account. Every agent loads all of them in every session, and each applies by the repo's GitHub owner, so org preferences hold wherever a session starts. Locally, repos clone to `~/dev/<org>/<repo>`.
+- **Harper org rules:** `orgs/harperfast.md` holds what's safe to publish. Anything private about Harper's work belongs in a private repo.
 
-How much of this an agent loads, and when, depends on the agent. Some can load a rule only for matching files or only under an org directory. Others load everything. So every lang and org rule states its scope in its first line, and works correctly even when loaded in every session.
+How much of this an agent loads, and when, depends on the agent. Some can load a lang rule only for matching files. Others load everything. So every lang and org rule states its scope in its first line, and works correctly when loaded in every session.
 
 Where other instructions belong:
 
@@ -81,7 +83,7 @@ Every always-loaded rule costs context in every session, and longer instruction 
 
 | Agent | Rules go to | Skills go to | Org rules |
 |-------|-------------|--------------|-----------|
-| [Claude Code](agents/claude/) | Symlinks in `~/.claude/rules/` | Symlinks in `~/.claude/skills/` | `~/dev/<org>/AGENTS.md` symlinks, loaded only under that org |
+| [Claude Code](agents/claude/) | Symlinks in `~/.claude/rules/` | Symlinks in `~/.claude/skills/` | `~/.claude/rules/orgs` symlink, loaded everywhere |
 | [Codex](agents/codex/) | One generated `~/.codex/AGENTS.md` | Symlinks in `~/.agents/skills/` | Included in the generated file, loaded everywhere |
 
 Every hook fast-forwards this clone (`git pull --ff-only`), creates an empty `machine.json` when `~/.config` has none, never overwrites anything it didn't create, stays silent on a no-op, and always exits 0. A rule pulled at session start loads in the next session, so updates reach a machine one session late. The hooks only pull; push from the machine where you edit.

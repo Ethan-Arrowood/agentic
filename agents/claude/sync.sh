@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code SessionStart hook: fast-forward this repo, link rules and skills
-# into ~/.claude, and link org rules as ~/dev/<org>/AGENTS.md.
+# into ~/.claude.
 # See agents/claude/README.md.
 
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
@@ -16,30 +16,25 @@ if [ -d "$claude_dir/rules" ]; then
     [ -e "$f" ] && link_missing "$f" "$claude_dir/rules"
   done
   [ -d "$repo/rules/lang" ] && link_missing "$repo/rules/lang" "$claude_dir/rules"
+  [ -d "$repo/rules/orgs" ] && link_missing "$repo/rules/orgs" "$claude_dir/rules"
 fi
 
 link_skills "$claude_dir/skills"
 ensure_machine_settings
 
-# Org rules: ~/dev/<org>/AGENTS.md symlinks, which Claude Code reads for any
-# session under that directory. Migrate the CLAUDE.md imports older versions of
-# this hook wrote, then link.
-for f in "$repo"/rules/orgs/*.md; do
-  [ -e "$f" ] || continue
-  old="$dev_dir/$(basename "$f" .md)/CLAUDE.md"
-  if [ -f "$old" ] && [ ! -L "$old" ] && [ "$(cat "$old")" = "@$f" ]; then
-    rm "$old" && note "Removed $old (replaced by AGENTS.md)."
-  fi
-done
-link_org_agents_md
+# Org rules load in every session, like Codex's, so an agent sees every org's
+# preferences wherever it runs. Each org rule states its scope. Remove the
+# ~/dev/<org>/AGENTS.md links older versions of this hook made, or they'd load
+# twice.
+unlink_org_agents_md
 
 # Without claude-md-and-agents-md, any CLAUDE.md in or above a repo makes
-# Claude Code skip every AGENTS.md, including the org rules.
+# Claude Code skip that repo's AGENTS.md.
 settings="$claude_dir/settings.json"
 if command -v jq >/dev/null 2>&1 && [ -f "$settings" ]; then
   mode="$(jq -r '.pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles // empty' "$settings" 2>/dev/null)"
   [ "$mode" = "claude-md-and-agents-md" ] ||
-    note "Project instructions isn't claude-md-and-agents-md in $settings, so repos with a CLAUDE.md skip AGENTS.md files, including org rules. See agents/claude/README.md."
+    note "Project instructions isn't claude-md-and-agents-md in $settings, so repos with a CLAUDE.md skip their AGENTS.md. See agents/claude/README.md."
 fi
 
 finish claude

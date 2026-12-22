@@ -86,6 +86,48 @@ fi
 
 Each container clones the latest `main`, so rule changes reach the next cloud session without a pull. A failed clone prints a note and the session starts without the rules. Repos are cloned to `/home/user/<repo>`, not `~/dev/<org>/<repo>`. Org rules still load, since they match on the repo's GitHub owner. *Cloud sessions* in [`git.md`](../../rules/git.md#cloud-sessions) covers how the rules change there.
 
+## Posting permissions
+
+Rules say what an agent may post, but Claude Code still prompts, or auto mode's classifier blocks, unless settings allow it. These settings match the tiers in the [Posting rules](../../rules/posting.md#which-tier): allowed by default, locked down per repo where the strict tier applies.
+
+Merge this into `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(git commit *)", "Bash(git push *)",
+      "Bash(gh pr create *)", "Bash(gh pr edit *)", "Bash(gh issue create *)"
+    ],
+    "ask": [
+      "Bash(git push --force *)", "Bash(git push -f *)", "Bash(git push --force-with-lease *)",
+      "Bash(gh pr merge *)"
+    ]
+  },
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "In repos whose GitHub owner (upstream remote, else origin) is HarperFast or Ethan-Arrowood, the user has approved committing, pushing non-default branches, opening and editing PRs, and filing issues without asking. This includes compound commands such as git add followed by git commit and git push."
+    ]
+  },
+  "attribution": { "commit": "", "pr": "" }
+}
+```
+
+- `ask` beats `allow`, so force-pushes and merges still prompt everywhere.
+- The `autoMode.allow` entry covers chained commands that the prefix rules don't match as one call. It counts only in `~/.claude/settings.json`, not in a project's `.claude/` files.
+- `attribution` turns off Claude Code's own `Co-Authored-By` trailer and PR footer. The `Assisted-by` trailer comes from the Git rules instead.
+
+For each repo in the strict tier, such as every clone under `~/dev/nodejs/`, add this to its `.claude/settings.local.json`, and make sure git ignores that file (add it to `.git/info/exclude` if `git check-ignore` fails):
+
+```json
+{ "permissions": { "ask": [
+  "Bash(git commit *)", "Bash(git push *)",
+  "Bash(gh pr create *)", "Bash(gh pr edit *)", "Bash(gh issue create *)",
+  "Bash(gh pr comment *)", "Bash(gh pr review *)", "Bash(gh issue comment *)"
+] } }
+```
+
 ## Mods
 
 [`mods/`](mods/) holds Claude Code mods: plugins of function hooks that change Claude Code's own interface. `sync.sh` doesn't install them. Load one for a session with `claude --plugin-dir agents/claude/mods/<mod>`, or name its absolute path in `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json` so desktop sessions load it too.
@@ -113,6 +155,6 @@ A skill can't grant tool approval, so the `nodejs-contribute` and `nodejs-review
 
 - Claude Code matches Bash rules against the command as typed. The script rules only match when Claude types the path as `~/.claude/skills/…`, not the expanded home directory. If a script still prompts, check how the command was written.
 - Commands prefixed with env vars (`CC="ccache cc" ./configure`) and pipelines need every part allowed, which is why the skills route that work through their scripts.
-- Deliberately not allowed, so they still prompt: `git commit`, `push`, `reset`, `rebase`, `gh pr review`, `gh pr comment`, `rm`, `mv`.
+- Deliberately not allowed, so they still prompt: `reset`, `rebase`, `rm`, `mv`. `git commit`, `git push`, `gh pr review`, and `gh pr comment` prompt through the `ask` rules in [Posting permissions](#posting-permissions). Merge both lists into the same file.
 
 To keep an independent snapshot of a skill instead of a link, copy it: `cp -R skills/nodejs-contribute ~/.claude/skills/`.

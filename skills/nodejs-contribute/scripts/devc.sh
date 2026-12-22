@@ -28,11 +28,19 @@
 #   RECONFIGURE=1  rerun configure even if nothing it reads changed
 #   DEVC_ENGINE  podman or docker (default: whichever is on PATH, podman first)
 #   DEVC_IMAGE   image reference (default: docker.io/nodejs/devcontainer:nightly)
+#   DEVC_NETWORK=none  no network in the container, only loopback. Builds and
+#                tests work. A container made with one is replaced (its volumes
+#                stay), unless something runs in it. For untrusted code: with a
+#                network, it reaches the internet and this machine's localhost.
+#   DEVC_CCACHE  ccache volume (default: node-devc-ccache, shared by every
+#                checkout). Read when the container is created.
 set -euo pipefail
 
 IMAGE="${DEVC_IMAGE:-docker.io/nodejs/devcontainer:nightly}"
 ENGINE="${DEVC_ENGINE:-$(command -v podman || command -v docker || true)}"
 WS=/home/developer/nodejs/node
+NETWORK="${DEVC_NETWORK:-}"
+CCACHE="${DEVC_CCACHE:-node-devc-ccache}"
 READY=/home/developer/.devc-ready   # container setup done (container filesystem)
 MTIMES=$WS/out/.devc-mtimes         # mtimes restored for this out/ volume
 
@@ -40,6 +48,7 @@ die() { echo "devc: $*" >&2; exit 1; }
 usage() { sed -n "2,/^set -e/p" "$0" | grep "^#" | sed "s/^# \{0,1\}//"; exit 2; }
 case "${1:-}" in up|build|run|sh|status|pull|down|image|prune) ;; *) usage ;; esac
 [ -n "$ENGINE" ] || die "needs podman or docker on PATH"
+case "$NETWORK" in ""|none) ;; *) die "DEVC_NETWORK must be none or unset, not $NETWORK" ;; esac
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run from a nodejs/node checkout"
 [ -f "$root/node.gyp" ] || die "$root is not a nodejs/node checkout"
@@ -70,9 +79,38 @@ in_ctr() {
   "$ENGINE" exec -w "$WS" "$name" bash -lc "$NIX_ENV$1"
 }
 
+# Whether something besides the container's `sleep` runs in it (zombies don't
+# count), or the check failed.
+busy() {
+  local procs
+  procs=$("$ENGINE" exec "$name" ps -eo pid=,stat=,args= 2>/dev/null) || return 0
+  printf '%s\n' "$procs" | awk '$1 != 1 && $2 !~ /^Z/ && $3 != "ps" { found = 1 } END { exit !found }'
+}
+
+# Remove a container that has a network when none is asked for, or another
+# compiler cache than the one asked for: neither can change on a container.
+drop_mismatched() {
+  local line net running cache why=""
+  line=$("$ENGINE" container inspect "$name" --format '{{.HostConfig.NetworkMode}}|{{.State.Running}}|{{range .Mounts}}{{if eq .Destination "/home/developer/.cache/ccache"}}{{.Name}}{{end}}{{end}}' 2>/dev/null) || return 0
+  IFS='|' read -r net running cache <<<"$line"
+  if [ "$NETWORK" != none ]; then
+    [ "$net" != none ] || echo "devc: $name has no network (it was made with DEVC_NETWORK=none). For one with a network: devc.sh down first." >&2
+  elif [ "$net" != none ]; then
+    why="has a network (DEVC_NETWORK=none)"
+  fi
+  [ "$cache" = "$CCACHE" ] || why="${why:+$why and }uses the ccache volume ${cache:-(none)}, not $CCACHE"
+  [ -n "$why" ] || return 0
+  if [ "$running" = true ] && busy; then
+    die "$name $why, and something runs in it. Stop that, then: devc.sh down"
+  fi
+  echo "devc: replacing $name: it $why" >&2
+  "$ENGINE" rm -f "$name" >/dev/null
+}
+
 up() {
   local img cur state commit
   img=$(image_id)
+  drop_mismatched
   if "$ENGINE" container inspect "$name" >/dev/null 2>&1; then
     # Reuse the container even after a pull. Replacing it here would kill
     # anything running in it, and `run` would then use the new image's
@@ -95,8 +133,9 @@ up() {
     # One out/ volume per checkout and image. On first use the engine seeds
     # it from the image's prebuilt out/ (about 3 GB).
     -v "node-devc-out-$key-$img:$WS/out"
-    -v "node-devc-ccache:/home/developer/.cache/ccache"
+    -v "$CCACHE:/home/developer/.cache/ccache"
   )
+  [ -z "$NETWORK" ] || mounts+=(--network "$NETWORK")
   # A worktree's .git file points at the main clone's .git by absolute host
   # path. Mount it at that same path so git works inside the container.
   [ "$common" = "$root/.git" ] || mounts+=(-v "$common:$common")
@@ -226,6 +265,7 @@ status() {
   "$ENGINE" volume ls --format '{{.Name}}' | grep '^node-devc-' | while read -r v; do
     case "$v" in
       node-devc-ccache) echo "  $v (shared ccache)" ;;
+      node-devc-ccache-*) echo "  $v (a separate ccache)" ;;
       node-devc-out-"$key"-"$img") echo "  $v (this checkout, current image)" ;;
       node-devc-out-*-"$img") echo "  $v (another checkout, current image)" ;;
       *) echo "  $v (older image or naming; remove with: $(basename "$ENGINE") volume rm $v)" ;;
@@ -240,10 +280,11 @@ status() {
 # count), or the check failed. stale_volumes: this checkout's out/ volumes for
 # images neither the local image nor the container uses. The volume name must be
 # exactly node-devc-out-<this key>-<12 hex>, so another checkout whose key starts
-# with this one never matches.
+# with this one never matches. isolates: the isolation this script supports,
+# for a caller that must not run without it.
 image_info() {
   local id=missing digests="" created="" state=none cimg=- commit=- outdated=no busy=no
-  local line procs v stale=""
+  local line v stale=""
   if line=$("$ENGINE" image inspect "$IMAGE" --format '{{.Id}}|{{range .RepoDigests}}{{.}} {{end}}|{{.Created}}' 2>/dev/null); then
     IFS='|' read -r id digests created <<<"$line"
     id=${id#sha256:}
@@ -255,13 +296,7 @@ image_info() {
     cimg=${cimg:0:12}
     case "$commit" in ""|"<no value>") commit=- ;; esac
     [ "$id" = missing ] || [ "$cimg" = "$id" ] || outdated=yes
-    if [ "$state" = running ]; then
-      if procs=$("$ENGINE" exec "$name" ps -eo pid=,stat=,args= 2>/dev/null); then
-        printf '%s\n' "$procs" | awk '$1 != 1 && $2 !~ /^Z/ && $3 != "ps" { found = 1 } END { exit !found }' && busy=yes
-      else
-        busy=yes
-      fi
-    fi
+    if [ "$state" = running ] && busy; then busy=yes; fi
   fi
   for v in $("$ENGINE" volume ls --format '{{.Name}}' 2>/dev/null); do
     case "${v#"node-devc-out-$key-"}" in
@@ -271,7 +306,8 @@ image_info() {
   done
   printf '%s\n' "image=$IMAGE" "image_id=$id" "image_digests=${digests% }" "image_created=$created" \
     "key=$key" "container=$name" "container_state=$state" "container_image=$cimg" \
-    "image_commit=$commit" "outdated=$outdated" "busy=$busy" "stale_volumes=${stale# }"
+    "image_commit=$commit" "outdated=$outdated" "busy=$busy" "stale_volumes=${stale# }" \
+    "isolates=network ccache"
 }
 
 # Removes only what image_info lists as stale. Without the local image, every

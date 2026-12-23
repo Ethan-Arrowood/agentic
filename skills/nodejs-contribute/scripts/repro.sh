@@ -58,6 +58,7 @@ fi
 runN()  { local pass=0 crash=0 fail=0 rc shown=0 flags
           flags=(${(z)"$(sed -n 's|^// Flags: ||p' "$T" 2>/dev/null | head -1)"})
           for i in $(seq 1 $N); do out=$(node_run $flags "$T" 2>&1 </dev/null); rc=$?
+            [ $rc -ne 125 ] || { echo "    the container failed, not the test (run $i): $out" >&2; return 1; }
             if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -gt 128 ]; then crash=$((crash+1)); echo "    run $i: CRASH signal $((rc-128))" >&2; else fail=$((fail+1)); fi
             if [ $rc -ne 0 ] && [ $shown = 0 ]; then
               shown=1; echo "    first failure (run $i, exit $rc):" >&2
@@ -65,9 +66,15 @@ runN()  { local pass=0 crash=0 fail=0 rc shown=0 flags
             fi
           done; echo "pass=$pass crash=$crash fail=$fail / $N"; }
 
+# git on the host checks out the PR's files, so it runs no hooks: core.hooksPath
+# can be a folder in the checkout, where a PR can commit one.
+hook=${GIT_CONFIG_COUNT:-0}
+export GIT_CONFIG_COUNT=$((hook + 1)) "GIT_CONFIG_KEY_$hook=core.hooksPath" "GIT_CONFIG_VALUE_$hook=/dev/null"
+
 [ "${REBASE:-1}" = "1" ] && git rev-parse -q --verify "refs/heads/repro-$n" >/dev/null &&
   { echo "repro.sh: branch repro-$n already exists; rename or delete it first" >&2; exit 1; }
-git diff --quiet && git diff --cached --quiet ||
+# Not into submodules: a repo planted at a PR's gitlink brings its own config.
+git diff --quiet --ignore-submodules=all && git diff --cached --quiet --ignore-submodules=all ||
   { echo "repro.sh: the working tree has uncommitted changes; commit or stash them first" >&2; exit 1; }
 
 # git refuses to check out a branch that another worktree has checked out.
@@ -80,7 +87,8 @@ fi
 echo "== baseline: main =="
 to_main >/dev/null 2>&1 || { echo "repro.sh: could not check out main" >&2; exit 1; }
 build || exit 1
-echo "  main $(git rev-parse --short HEAD): $(runN)"
+res=$(runN) || exit 1
+echo "  main $(git rev-parse --short HEAD): $res"
 
 echo "== PR #$n =="
 # The PR head goes to FETCH_HEAD, not a pr-<n> branch, so a pr-<n> you already
@@ -88,7 +96,7 @@ echo "== PR #$n =="
 # and it refuses to touch one that already exists.
 made_branch=0
 cleanup() { to_main >/dev/null 2>&1; [ $made_branch = 1 ] && git branch -D "repro-$n" >/dev/null 2>&1; }
-git fetch upstream "pull/$n/head" >/dev/null 2>&1 || { echo "  fetch of pull/$n/head failed" >&2; exit 1; }
+git fetch --no-recurse-submodules upstream "pull/$n/head" >/dev/null 2>&1 || { echo "  fetch of pull/$n/head failed" >&2; exit 1; }
 head=$(git rev-parse FETCH_HEAD)
 if [ "${REBASE:-1}" = "1" ]; then
   # Test the PR's commits on top of main, as CI does (REBASE_ONTO). Checking out
@@ -106,7 +114,8 @@ else
   git checkout --detach "$head" >/dev/null 2>&1
 fi
 build || { cleanup; exit 1; }
-echo "  PR head $(git rev-parse --short "$head"), built at $(git rev-parse --short HEAD): $(runN)"
+res=$(runN) || { cleanup; exit 1; }
+echo "  PR head $(git rev-parse --short "$head"), built at $(git rev-parse --short HEAD): $res"
 
 cleanup
 echo "(returned to main baseline)"

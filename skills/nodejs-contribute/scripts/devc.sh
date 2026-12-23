@@ -33,14 +33,28 @@
 #                stay), unless something runs in it. For untrusted code: with a
 #                network, it reaches the internet and this machine's localhost.
 #   DEVC_CCACHE  ccache volume (default: node-devc-ccache, shared by every
-#                checkout). Read when the container is created.
+#                checkout, or with DEVC_COPY=1 one per checkout). Read when the
+#                container is created.
+#   DEVC_COPY=1  work on a copy of the checkout, with no host folder in the
+#                container. For untrusted code: with a mount it can write the
+#                checkout's .git, and git on the host starts programs a repo's
+#                config names. Each up, build, run, and sh first makes the copy
+#                match the checkout (tracked and unignored files), and removes
+#                unignored files a run left. Ignored ones stay (out/, addon
+#                builds), and nothing comes back to the host. It has its own
+#                container, node-devc-copy-<...>, beside the mounted one, and
+#                `down` drops its build (ccache keeps the objects). Commands in
+#                one checkout share the copy, so a second one removes unignored
+#                files the first is still writing. Exit 125: the copy failed.
+#   DEVC_COPY_EXTRA  ignored paths to copy too, relative to the checkout and
+#                separated by spaces
 set -euo pipefail
 
 IMAGE="${DEVC_IMAGE:-docker.io/nodejs/devcontainer:nightly}"
 ENGINE="${DEVC_ENGINE:-$(command -v podman || command -v docker || true)}"
 WS=/home/developer/nodejs/node
 NETWORK="${DEVC_NETWORK:-}"
-CCACHE="${DEVC_CCACHE:-node-devc-ccache}"
+COPY="${DEVC_COPY:-}"
 READY=/home/developer/.devc-ready   # container setup done (container filesystem)
 MTIMES=$WS/out/.devc-mtimes         # mtimes restored for this out/ volume
 
@@ -49,13 +63,18 @@ usage() { sed -n "2,/^set -e/p" "$0" | grep "^#" | sed "s/^# \{0,1\}//"; exit 2;
 case "${1:-}" in up|build|run|sh|status|pull|down|image|prune) ;; *) usage ;; esac
 [ -n "$ENGINE" ] || die "needs podman or docker on PATH"
 case "$NETWORK" in ""|none) ;; *) die "DEVC_NETWORK must be none or unset, not $NETWORK" ;; esac
+case "$COPY" in ""|1) ;; 0) COPY="" ;; *) die "DEVC_COPY must be 1, 0, or unset, not $COPY" ;; esac
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run from a nodejs/node checkout"
 [ -f "$root/node.gyp" ] || die "$root is not a nodejs/node checkout"
 common=$(cd "$root" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
 # The dir name alone collides for two clones both named `node`.
 key="$(basename "$root" | tr -c 'A-Za-z0-9_.\n-' '-')-$(printf %s "$root" | cksum | cut -d' ' -f1)"
-name="node-devc-$key"
+name="node-devc-${COPY:+copy-}$key"
+# Untrusted code can store any object in its cache, and a mounted container that
+# reads it would run that code with the checkout's .git writable.
+CCACHE="${DEVC_CCACHE:-node-devc-ccache${COPY:+-copy-$key}}"
+[ -z "$COPY" ] || [ "$CCACHE" != node-devc-ccache ] || die "DEVC_COPY=1 can't use node-devc-ccache, the cache of mounted containers"
 
 # Loads the Nix env that direnv provides, and fails if it didn't load. A denied
 # or broken .envrc makes `direnv export` print nothing, so the eval succeeds
@@ -122,30 +141,85 @@ up() {
     state=$("$ENGINE" container inspect "$name" --format '{{.State.Running}}')
     [ "$state" = "true" ] || "$ENGINE" start "$name" >/dev/null
     "$ENGINE" exec "$name" test -e "$READY" || setup
+    [ -z "$COPY" ] || sync_copy
     return 0
   fi
 
   # The commit the image's prebuilt out/ was compiled from.
   commit=$("$ENGINE" run --rm --entrypoint git "$IMAGE" -C "$WS" rev-parse HEAD)
 
-  local mounts=(
-    -v "$root:$WS"
-    # One out/ volume per checkout and image. On first use the engine seeds
-    # it from the image's prebuilt out/ (about 3 GB).
-    -v "node-devc-out-$key-$img:$WS/out"
-    -v "$CCACHE:/home/developer/.cache/ccache"
-  )
+  local mounts=(-v "$CCACHE:/home/developer/.cache/ccache")
+  # A copy starts as the image's own checkout and out/, in the container's
+  # filesystem. They share one lifetime: on a new checkout beside an older out/,
+  # ninja would keep objects built from other sources.
+  #
+  # Otherwise, one out/ volume per checkout and image. On first use the engine
+  # seeds it from the image's prebuilt out/ (about 3 GB).
+  [ -n "$COPY" ] || mounts+=(-v "$root:$WS" -v "node-devc-out-$key-$img:$WS/out")
   [ -z "$NETWORK" ] || mounts+=(--network "$NETWORK")
   # A worktree's .git file points at the main clone's .git by absolute host
   # path. Mount it at that same path so git works inside the container.
-  [ "$common" = "$root/.git" ] || mounts+=(-v "$common:$common")
+  [ -n "$COPY" ] || [ "$common" = "$root/.git" ] || mounts+=(-v "$common:$common")
 
   echo "devc: creating $name from $IMAGE ($img, built from ${commit:0:12})" >&2
   "$ENGINE" run -d --name "$name" --label "devc.image-commit=$commit" \
     "${mounts[@]}" -w "$WS" --entrypoint sleep "$IMAGE" infinity >/dev/null
 
   setup
+  [ -z "$COPY" ] || sync_copy
 }
+
+# git on the host, without the programs a repo can name.
+hgit() { git -C "$root" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+
+need_commit() {
+  hgit cat-file -e "$1^{commit}" 2>/dev/null || hgit fetch -q --no-recurse-submodules upstream main
+}
+
+# Make the container's copy match the checkout. The checkout becomes a commit
+# on top of the image's, written to a temporary index and object folder, so the
+# checkout and its repo don't change. Only the objects that the image's commit
+# lacks are sent, as a pack on stdin (with another parent, git would send every
+# file). git in the container then writes only the
+# files that differ, so ninja rebuilds only those.
+sync_copy() (
+  tmp=$(mktemp -d)
+  trap 's=$?; rm -rf "$tmp"; [ $s = 0 ] || exit 125' EXIT
+  commit=$("$ENGINE" container inspect "$name" --format '{{index .Config.Labels "devc.image-commit"}}')
+  need_commit "$commit"
+  mkdir "$tmp/objects"
+  export GIT_OBJECT_DIRECTORY="$tmp/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$common/objects"
+  # A copy of the index keeps its stat data, so only changed files are read. It
+  # keeps its mtime too: that's how git knows an edit made right after a checkout.
+  cp -p "$(hgit rev-parse --path-format=absolute --git-path index)" "$tmp/index"
+  export GIT_INDEX_FILE="$tmp/index"
+  hgit -c advice.addEmbeddedRepo=false add -A
+  for extra in ${DEVC_COPY_EXTRA:-}; do
+    [ ! -e "$root/$extra" ] || [ -z "$(ls -A "$root/$extra")" ] || hgit add -f -- "$extra"
+  done
+  tree=$(hgit write-tree)
+  snap=$(GIT_AUTHOR_NAME=devc GIT_AUTHOR_EMAIL=devc@localhost GIT_AUTHOR_DATE='@86400 +0000' \
+    GIT_COMMITTER_NAME=devc GIT_COMMITTER_EMAIL=devc@localhost GIT_COMMITTER_DATE='@86400 +0000' \
+    hgit -c commit.gpgSign=false commit-tree -p "$commit" -m 'devc copy' "$tree")
+  printf '%s\n^%s\n' "$snap" "$commit" | hgit pack-objects -q --revs --thin --no-use-bitmap-index --stdout >"$tmp/pack"
+  # Refresh the index first: git rewrites every file whose stat data doesn't
+  # match, and new mtimes on all of them would rebuild V8. Whatever a run left,
+  # such as a folder it made unreadable, must not stop the next one.
+  # shellcheck disable=SC2016 # expands inside the container
+  "$ENGINE" exec -i -w "$WS" "$name" bash -c 'set -e
+    g() { /usr/bin/git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+    exec 9>/home/developer/.devc-sync; flock -w 60 9 || { echo "devc: something in the container holds its sync lock" >&2; exit 1; }
+    rm -f .git/index.lock
+    g index-pack --stdin --fix-thin >/dev/null
+    g update-index -q --refresh >/dev/null || true
+    g -c advice.detachedHead=false checkout -q -f --detach "$1"
+    tidy() { g clean -ffdq -e /out -e /.envrc; }
+    tidy 2>/dev/null || {
+      find . \( -path ./out -o -path ./.git \) -prune -o -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+      tidy
+    }' sync "$snap" <"$tmp/pack" ||
+    die "could not copy the checkout into $name. Try: devc.sh down, then devc.sh build"
+)
 
 # Setup for a new container. Markers record each finished step, so a setup that
 # failed partway reruns on the next `up`.
@@ -176,9 +250,10 @@ setup() {
   # (--filter=blob:none) clone git fetches missing blobs from the promisor
   # remote. The container has no ssh, so each fetch fails and the step stalls.
   # Without it, git compares trees only.
-  if ! "$ENGINE" exec "$name" test -e "$MTIMES"; then
-    git -C "$root" cat-file -e "$commit^{commit}" 2>/dev/null ||
-      git -C "$root" fetch -q upstream main
+  #
+  # A copy skips this: its files are the image's, with the image's mtimes.
+  if [ -z "$COPY" ] && ! "$ENGINE" exec "$name" test -e "$MTIMES"; then
+    need_commit "$commit"
     echo "devc: restoring mtimes (about 90 s)" >&2
     "$ENGINE" exec -w "$WS" "$name" bash -c "
       set -eo pipefail
@@ -261,6 +336,7 @@ status() {
   else
     echo "container: $name not created"
   fi
+  [ -z "$COPY" ] || echo "copy:      no host folder, and out/ is in the container"
   echo "volumes:"
   "$ENGINE" volume ls --format '{{.Name}}' | grep '^node-devc-' | while read -r v; do
     case "$v" in
@@ -307,7 +383,7 @@ image_info() {
   printf '%s\n' "image=$IMAGE" "image_id=$id" "image_digests=${digests% }" "image_created=$created" \
     "key=$key" "container=$name" "container_state=$state" "container_image=$cimg" \
     "image_commit=$commit" "outdated=$outdated" "busy=$busy" "stale_volumes=${stale# }" \
-    "isolates=network ccache"
+    "isolates=network ccache copy"
 }
 
 # Removes only what image_info lists as stale. Without the local image, every
@@ -328,7 +404,7 @@ case "${1:-}" in
   sh) up; "$ENGINE" exec -it -w "$WS" "$name" bash -l ;;
   status) status ;;
   pull) "$ENGINE" pull "$IMAGE" && echo "devc: pulled. Containers keep their image until 'devc.sh down'; the next build then uses the new one." ;;
-  down) "$ENGINE" rm -f "$name" >/dev/null && echo "devc: removed $name (volumes kept)" ;;
+  down) "$ENGINE" rm -f "$name" >/dev/null && echo "devc: removed $name ($([ -n "$COPY" ] && echo "and its build; ccache kept" || echo "volumes kept"))" ;;
   image) image_info ;;
   prune) prune ;;
   *) usage ;;

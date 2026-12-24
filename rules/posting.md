@@ -123,8 +123,6 @@ Put it at the end on its own line, in the platform's markup:
 
 Never add a tool's own attribution line (such as "Generated with Claude Code") to anything posted under my identity, footer or not. Commit messages use trailers instead (see the Git rules).
 
-## PR header image
+## Generated images
 
-- Style: none
-
-Don't add generated images, such as PR header images, to anything posted under my identity. Never send my photo, avatar, or likeness to an image model. The section above is the per-author setting that Harper's PR conventions read: `Style: none` turns their header image off, and the PR body states the `style-none` skip instead.
+Don't add generated images, such as PR header images, to anything posted under my identity. Never send my photo, avatar, or likeness to an image model.

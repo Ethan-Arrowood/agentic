@@ -146,6 +146,13 @@ With the devcontainer, prefix each command below with `devc.sh run` (the local f
   out/Release/node tools/eslint/node_modules/eslint/bin/eslint.js --config eslint.config.mjs <files>
   ```
   (or `make lint-js` for everything). Lint is a CI gate — check changed files before pushing.
+- **C++ formatting (`format-cpp`):** run it on the host, not in the devcontainer. CI's `format-cpp` job fails on any C++ hunk that clang-format would change.
+  ```bash
+  CLANG_FORMAT_START=$(git merge-base HEAD upstream/main) make format-cpp PYTHON=python3
+  ```
+  - The `clang-format` npm package in `tools/clang-format` has no `linux_arm64` binary, so in the devcontainer on Apple Silicon it fails with "doesn't bundle the clang-format executable for your platform". On the Mac host, its `darwin_x64` binary runs under Rosetta. Run `make format-cpp-build` once if `tools/clang-format/node_modules` is missing.
+  - `PYTHON=python3` is needed because `./configure` ran in the container and wrote `config.mk` with the container's `/nix/store/…/python3`. Without the override, any host `make` target that calls Python fails with `python3: No such file or directory`.
+  - It exits 1 whenever it reformats a file. Check `git diff` for the changes.
 
 ## Committing
 
